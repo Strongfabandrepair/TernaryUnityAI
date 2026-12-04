@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Background Obsidian Squircle Gradient -->
+    <linearGradient id="bgGrad" x1="32" y1="24" x2="480" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111B33"/>
+      <stop offset="55%" stop-color="#0A1020"/>
+      <stop offset="100%" stop-color="#060913"/>
+    </linearGradient>
+
+    <!-- Subtle Ambient Glow Behind Cube -->
+    <radialGradient id="ambientCyan" cx="35%" cy="62%" r="48%">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#06B6D4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ambientViolet" cx="68%" cy="60%" r="48%">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Border Rim Gradient -->
+    <linearGradient id="rimGrad" x1="40" y1="40" x2="472" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#E2E8F0" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.55"/>
+    </linearGradient>
+
+    <!-- State 0 (Top Face): Luminous Pearl-Slate -->
+    <linearGradient id="faceZero" x1="256" y1="84" x2="256" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#E2E8F0"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+
+    <!-- State -1 (Left Face): Cool Electric Cyan -->
+    <linearGradient id="faceNeg" x1="106" y1="180" x2="244" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="42%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#0369A1"/>
+    </linearGradient>
+
+    <!-- State +1 (Right Face): Electric Violet-Indigo -->
+    <linearGradient id="facePos" x1="406" y1="180" x2="268" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="45%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+
+    <!-- Inner Core Glow -->
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="45%" stop-color="#67E8F9"/>
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Outer Wireframe Stroke -->
+    <linearGradient id="wireGrad" x1="100" y1="84" x2="412" y2="428" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.45"/>
+      <stop offset="50%" stop-color="#F8FAFC" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Squircle Base -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#ambientCyan)"/>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#ambientViolet)"/>
+
+  <!-- Subtle Spatial Wireframe Orbit Ring -->
+  <polygon points="256,64 422,160 422,352 256,448 90,352 90,160"
+           fill="none" stroke="url(#wireGrad)" stroke-width="2.5" stroke-linejoin="round" opacity="0.65"/>
+
+  <!-- Balanced Ternary Isometric Tri-Prism -->
+  <!-- Top Face: State 0 (Luminous White/Slate) -->
+  <polygon points="256,92 392,170 256,244 120,170"
+           fill="url(#faceZero)" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Top Face Inner Facet Highlight -->
+  <polygon points="256,118 352,173 256,224 160,173"
+           fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2" stroke-linejoin="round"/>
+
+  <!-- Left Face: State -1 (Cool Cyan) -->
+  <polygon points="110,187 246,262 246,418 110,342"
+           fill="url(#faceNeg)" stroke="#67E8F9" stroke-opacity="0.55" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Left Face Inner Mesh Line -->
+  <polyline points="134,225 222,274 222,376"
+            fill="none" stroke="#CFFAFE" stroke-opacity="0.38" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right Face: State +1 (Electric Violet) -->
+  <polygon points="402,187 266,262 266,418 402,342"
+           fill="url(#facePos)" stroke="#D8B4FE" stroke-opacity="0.55" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Right Face Inner Mesh Line -->
+  <polyline points="378,225 290,274 290,376"
+            fill="none" stroke="#F3E8FF" stroke-opacity="0.38" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Central Spatial Core Socket (TernaryCore Convergence) -->
+  <polygon points="256,216 290,236 290,276 256,296 222,276 222,236"
+           fill="#090F1E" stroke="#38BDF8" stroke-opacity="0.55" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="256" cy="256" r="24" fill="url(#coreGlow)" opacity="0.65"/>
+  <circle cx="256" cy="256" r="12" fill="#FFFFFF"/>
+  <circle cx="256" cy="256" r="5" fill="#10B981"/>
+
+  <!-- Three Ternary Spatial Triad Nodes at Outer Vertices -->
+  <!-- Top Node (0) -->
+  <circle cx="256" cy="64" r="9.5" fill="#0B1222" stroke="#F8FAFC" stroke-width="3.5"/>
+  <circle cx="256" cy="64" r="3.5" fill="#FFFFFF"/>
+  <!-- Bottom-Left Node (-1) -->
+  <circle cx="90" cy="352" r="9.5" fill="#0B1222" stroke="#22D3EE" stroke-width="3.5"/>
+  <circle cx="90" cy="352" r="3.5" fill="#67E8F9"/>
+  <!-- Bottom-Right Node (+1) -->
+  <circle cx="422" cy="352" r="9.5" fill="#0B1222" stroke="#A855F7" stroke-width="3.5"/>
+  <circle cx="422" cy="352" r="3.5" fill="#D8B4FE"/>
+
+  <!-- Crisp Outer Squircle Rim -->
+  <rect x="18" y="18" width="476" height="476" rx="110" fill="none" stroke="url(#rimGrad)" stroke-width="4"/>
+</svg>

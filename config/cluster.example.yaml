@@ -1,0 +1,35 @@
+# TernaryUnityAI v2 Cluster Configuration Example
+# Copy to `config/cluster.yaml` (gitignored) or override any field with
+# environment variables prefixed with `TERNARY_` (e.g., `TERNARY_EDGE_API_KEY`).
+
+# Primary Orchestrator HTTP / WebSocket Server (e.g., cyberpowerpc)
+host: "0.0.0.0"
+port: 8080
+
+# Remote Edge NPU/iGPU Worker (e.g., Beelink SER9 microdesktop)
+# Leave `edge_host_lan` null unless you want to try a direct LAN IP before Tailscale MagicDNS.
+edge_host_lan: null
+edge_host_tailscale: "microdesktop"
+edge_port: 8091
+
+# Optional shared secret for edge RPC authentication.
+# NEVER commit a real key here — set via environment variable `TERNARY_EDGE_API_KEY`.
+edge_api_key: null
+
+# Scheduler routing policy: "auto" | "prefer_edge" | "local_gpu" | "local_cpu"
+routing_policy: "auto"
+
+# Default reconstruction quality tier: "fast" | "balanced" | "high"
+default_quality: "balanced"
+
+# Storage directories (relative paths resolve from the project root)
+models_dir: "models"
+outputs_dir: "outputs"
+
+# Optional legacy ZeroMQ REQ/REP bridge for older Unity scripts
+enable_zmq: false
+zmq_port: 5555
+
+# Edge RPC & health-check timing (seconds)
+edge_timeout_s: 2.0
+heartbeat_interval_s: 5.0

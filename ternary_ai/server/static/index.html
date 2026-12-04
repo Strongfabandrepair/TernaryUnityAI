@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TernaryUnityAI v2 Studio — Distributed 2D-to-3D Spatial AI</title>
+  <meta name="description" content="Distributed 2D-to-3D Spatial AI Studio powered by RTX 5070 GPU, AMD Ryzen AI NPU, and Balanced Ternary Core." />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-cyan" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-violet" aria-hidden="true"></div>
+
+  <!-- Top Studio Navigation -->
+  <header class="topbar glass">
+    <div class="brand">
+      <img
+        src="/static/logo.svg"
+        alt="TernaryUnityAI Logo"
+        class="brand-logo"
+        onerror="this.style.display='none'; document.getElementById('logo-fallback').style.display='grid';"
+      />
+      <div id="logo-fallback" class="brand-logo-fallback" style="display:none;">T3</div>
+      <div>
+        <div class="brand-title">
+          <span>TernaryUnityAI</span>
+          <span class="version-badge">v2.0 Studio</span>
+        </div>
+        <div class="brand-sub">Distributed 2D-to-3D Spatial AI &bull; Balanced Ternary (-1, 0, +1)</div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div id="ws-pill" class="status-pill pill-muted" title="Telemetry WebSocket status">
+        <span class="dot"></span>
+        <span id="ws-pill-text">Connecting WS</span>
+      </div>
+      <button id="btn-probe" class="btn btn-secondary" type="button" title="Actively probe LAN and Tailscale cluster nodes">
+        <span class="btn-icon">&#8635;</span> Probe Nodes
+      </button>
+      <button id="btn-benchmark-top" class="btn btn-secondary" type="button" title="Run Balanced Ternary VM/ALU/Codec benchmark">
+        <span class="btn-icon">&#9889;</span> Ternary Benchmark
+      </button>
+      <a class="btn btn-ghost" href="/docs" target="_blank" rel="noopener">API Docs</a>
+    </div>
+  </header>
+
+  <!-- Live Cluster Topology Bar -->
+  <section class="topology-bar" aria-label="Distributed Cluster Topology">
+    <!-- Primary Node: cyberpowerpc -->
+    <article class="node-card glass" id="card-primary">
+      <div class="node-header">
+        <div>
+          <div class="node-title">
+            <span class="node-role-tag role-primary">PRIMARY</span>
+            <span id="primary-name">cyberpowerpc</span>
+          </div>
+          <div class="node-hw" id="primary-hw">Intel i9-14900F + NVIDIA RTX 5070 12GB</div>
+        </div>
+        <div class="node-badges">
+          <span class="status-pill pill-online" id="primary-status-pill">
+            <span class="dot"></span><span id="primary-status-text">online</span>
+          </span>
+        </div>
+      </div>
+      <div class="meters-grid">
+        <div class="meter">
+          <div class="meter-label">
+            <span>RTX VRAM</span>
+            <span id="primary-vram-val">—</span>
+          </div>
+          <div class="meter-track"><div class="meter-fill fill-violet" id="primary-vram-bar" style="width:0%"></div></div>
+        </div>
+        <div class="meter">
+          <div class="meter-label">
+            <span>GPU / Temp</span>
+            <span id="primary-gpu-val">—</span>
+          </div>
+          <div class="meter-track"><div class="meter-fill fill-cyan" id="primary-gpu-bar" style="width:0%"></div></div>
+        </div>
+        <div class="meter">
+          <div class="meter-label">
+            <span>CPU / RAM</span>
+            <span id="primary-cpu-val">—</span>
+          </div>
+          <div class="meter-track"><div class="meter-fill fill-emerald" id="primary-cpu-bar" style="width:0%"></div></div>
+        </div>
+      </div>
+    </article>
+
+    <!-- Mesh Interconnect & Circuit Breaker -->
+    <div class="mesh-link glass" id="mesh-link">
+      <div class="mesh-link-label">LAN / TAILSCALE RPC</div>
+      <div class="mesh-link-line">
+        <span class="mesh-pulse"></span>
+      </div>
+      <div class="mesh-link-meta">
+        <span class="cb-badge cb-healthy" id="edge-cb-badge">CIRCUIT: HEALTHY</span>
+        <span class="rtt-badge" id="edge-rtt-badge">RTT: —</span>
+      </div>
+      <div class="mesh-endpoint" id="edge-endpoint-text">microdesktop:8091</div>
+    </div>
+
+    <!-- Edge Node: microdesktop -->
+    <article class="node-card glass" id="card-edge">
+      <div class="node-header">
+        <div>
+          <div class="node-title">
+            <span class="node-role-tag role-edge">EDGE NPU</span>
+            <span id="edge-name">microdesktop</span>
+          </div>
+          <div class="node-hw" id="edge-hw">Beelink SER9 &bull; Ryzen AI 9 HX 370 (NPU/DirectML)</div>
+        </div>
+        <div class="node-badges">
+          <span class="status-pill pill-offline" id="edge-status-pill">
+            <span class="dot"></span><span id="edge-status-text">offline</span>
+          </span>
+        </div>
+      </div>
+      <div class="meters-grid">
+        <div class="meter">
+          <div class="meter-label">
+            <span>ONNX Provider</span>
+            <span id="edge-provider-val">—</span>
+          </div>
+          <div class="meter-track"><div class="meter-fill fill-cyan" id="edge-provider-bar" style="width:0%"></div></div>
+        </div>
+        <div class="meter">
+          <div class="meter-label">
+            <span>CPU Usage</span>
+            <span id="edge-cpu-val">—</span>
+          </div>
+          <div class="meter-track"><div class="meter-fill fill-emerald" id="edge-cpu-bar" style="width:0%"></div></div>
+        </div>
+        <div class="meter">
+          <div class="meter-label">
+            <span>RAM (16 GB)</span>
+            <span id="edge-ram-val">—</span>
+          </div>
+          <div class="meter-track"><div class="meter-fill fill-violet" id="edge-ram-bar" style="width:0%"></div></div>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Control Rail -->
+    <aside class="control-rail">
+      <!-- Image Upload & Sample Scenes -->
+      <section class="panel glass">
+        <div class="panel-header">
+          <h2>Input Scene</h2>
+          <span class="panel-hint">PNG / JPG / WebP</span>
+        </div>
+
+        <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Drop image or click to upload">
+          <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+          <img id="input-preview" class="input-preview" alt="Selected input preview" style="display:none;" />
+          <div id="drop-placeholder" class="drop-placeholder">
+            <div class="drop-icon">&#128444;</div>
+            <div class="drop-title">Drop 2D image here</div>
+            <div class="drop-sub">or click to browse local files</div>
+          </div>
+        </div>
+
+        <div class="samples-section">
+          <div class="section-mini-title">Built-in Sample Scenes (One-Click)</div>
+          <div id="sample-grid" class="sample-grid">
+            <div class="sample-skeleton">Loading samples...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pipeline Controls -->
+      <section class="panel glass">
+        <div class="panel-header">
+          <h2>Reconstruction Pipeline</h2>
+          <span class="panel-hint">PBR + Ternary</span>
+        </div>
+
+        <div class="control-group">
+          <label class="control-label">Quality Tier</label>
+          <div class="segmented" id="quality-segment">
+            <button type="button" class="seg-btn" data-value="fast">Fast</button>
+            <button type="button" class="seg-btn active" data-value="balanced">Balanced</button>
+            <button type="button" class="seg-btn" data-value="high">High</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <label class="control-label" for="routing-select">Distributed Routing Policy</label>
+          <select id="routing-select" class="select-input">
+            <option value="auto" selected>Auto (RTX 5070 + Edge NPU Parallel / Failover)</option>
+            <option value="prefer_edge">Prefer Edge (microdesktop NPU -&gt; auto failover)</option>
+            <option value="local_gpu">Local GPU Only (cyberpowerpc RTX 5070)</option>
+            <option value="local_cpu">Local CPU / ONNX Only</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <div class="slider-header">
+            <label class="control-label" for="depth-scale">Depth Relief Scale</label>
+            <span class="slider-val" id="depth-scale-val">1.50</span>
+          </div>
+          <input id="depth-scale" type="range" min="0.3" max="3.5" step="0.05" value="1.5" />
+        </div>
+
+        <div class="control-group">
+          <div class="slider-header">
+            <label class="control-label" for="disc-threshold">Discontinuity Culling Threshold</label>
+            <span class="slider-val" id="disc-threshold-val">0.08</span>
+          </div>
+          <input id="disc-threshold" type="range" min="0.01" max="0.25" step="0.005" value="0.08" />
+        </div>
+
+        <div class="toggle-list">
+          <label class="toggle-row">
+            <span>
+              <strong>Foreground Isolation</strong>
+              <small>Alpha matte segmentation (parallel on edge)</small>
+            </span>
+            <input type="checkbox" id="toggle-foreground" />
+            <span class="toggle-switch"></span>
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Ternary 5-Trit/Byte Codec</strong>
+              <small>BitNet b1.58-style quantized depth stats</small>
+            </span>
+            <input type="checkbox" id="toggle-ternary" checked />
+            <span class="toggle-switch"></span>
+          </label>
+
+          <label class="toggle-row">
+            <span>
+              <strong>Ternary SECDED ECC</strong>
+              <small>Single-trit correction + double-trit detection</small>
+            </span>
+            <input type="checkbox" id="toggle-ecc" />
+            <span class="toggle-switch"></span>
+          </label>
+        </div>
+
+        <button id="btn-reconstruct" class="btn btn-primary btn-full" type="button">
+          <span id="btn-reconstruct-spinner" class="spinner" style="display:none;"></span>
+          <span id="btn-reconstruct-label">Generate 3D PBR Mesh</span>
+        </button>
+
+        <div id="status-banner" class="status-banner" style="display:none;"></div>
+      </section>
+
+      <!-- Recent Jobs -->
+      <section class="panel glass">
+        <div class="panel-header">
+          <h2>Recent Jobs</h2>
+          <span class="panel-hint" id="jobs-count">0 jobs</span>
+        </div>
+        <div id="jobs-list" class="jobs-list">
+          <div class="empty-note">Run a sample or drop an image to generate your first 3D mesh.</div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Right Inspection Stage -->
+    <section class="stage-column">
+      <div class="stage-card glass">
+        <!-- Tabs & Export Actions -->
+        <div class="stage-toolbar">
+          <nav class="tabs" role="tablist">
+            <button type="button" class="tab-btn active" data-tab="viewport">3D Mesh Viewport</button>
+            <button type="button" class="tab-btn" data-tab="depth">Depth Map</button>
+            <button type="button" class="tab-btn" data-tab="normal">PBR Normal Map</button>
+            <button type="button" class="tab-btn" data-tab="ternary">Ternary Mask (-1/0/+1)</button>
+            <button type="button" class="tab-btn" data-tab="telemetry">Pipeline &amp; Ternary Stats</button>
+          </nav>
+
+          <div class="export-bar" id="export-bar">
+            <a id="dl-glb" class="btn btn-sm btn-accent disabled" href="#" download>GLB</a>
+            <a id="dl-obj" class="btn btn-sm btn-secondary disabled" href="#" download>OBJ</a>
+            <a id="dl-ply" class="btn btn-sm btn-secondary disabled" href="#" download>PLY</a>
+          </div>
+        </div>
+
+        <!-- Tab 1: Interactive Three.js 3D Viewport -->
+        <div class="tab-pane active" id="pane-viewport">
+          <div class="viewport-wrap">
+            <div id="three-container" class="three-container"></div>
+
+            <div class="viewport-hud-top">
+              <div class="hud-chip" id="hud-job-badge">No mesh loaded</div>
+              <div class="hud-chip" id="hud-mesh-stats">Vertices: — &bull; Faces: — &bull; Culled: —</div>
+            </div>
+
+            <div class="viewport-controls">
+              <button type="button" class="vp-btn active" id="vp-rotate" title="Toggle auto-rotate">Auto-Rotate</button>
+              <button type="button" class="vp-btn" id="vp-wireframe" title="Toggle wireframe overlay">Wireframe</button>
+              <button type="button" class="vp-btn" id="vp-lighting" title="Cycle studio lighting">Lighting: Studio</button>
+              <button type="button" class="vp-btn" id="vp-reset" title="Reset orbit camera">Reset Camera</button>
+            </div>
+
+            <div id="viewport-empty" class="viewport-empty">
+              <div class="empty-cube-icon">&#9651;</div>
+              <h3>Interactive PBR 3D Viewport</h3>
+              <p>Click any built-in sample scene on the left or upload a 2D image to synthesize a live glTF 2.0 PBR 3D mesh.</p>
+              <p class="empty-controls-hint">Left-drag: Orbit &bull; Right-drag: Pan &bull; Scroll: Zoom</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Depth Map -->
+        <div class="tab-pane" id="pane-depth">
+          <div class="image-compare-grid">
+            <figure class="inspect-frame">
+              <figcaption>Source Albedo RGB</figcaption>
+              <img id="img-albedo" alt="Source RGB albedo" />
+              <div class="img-placeholder" id="ph-albedo">Run reconstruction to inspect</div>
+            </figure>
+            <figure class="inspect-frame">
+              <figcaption>Monocular Depth Map (Turbo Colormap)</figcaption>
+              <img id="img-depth" alt="Generated depth map" />
+              <div class="img-placeholder" id="ph-depth">Run reconstruction to inspect</div>
+            </figure>
+          </div>
+        </div>
+
+        <!-- Tab 3: PBR Normal Map -->
+        <div class="tab-pane" id="pane-normal">
+          <div class="single-inspect">
+            <figure class="inspect-frame">
+              <figcaption>Analytical Tangent-Space PBR Normal Map</figcaption>
+              <img id="img-normal" alt="Tangent-space normal map" />
+              <div class="img-placeholder" id="ph-normal">Run reconstruction to inspect</div>
+            </figure>
+          </div>
+        </div>
+
+        <!-- Tab 4: Ternary Discontinuity Mask -->
+        <div class="tab-pane" id="pane-ternary">
+          <div class="ternary-legend">
+            <span class="legend-item"><i class="swatch sw-neg"></i><strong>-1 (T)</strong> Occlusion / Background Drop</span>
+            <span class="legend-item"><i class="swatch sw-zero"></i><strong>0</strong> Smooth Continuous Surface (Fused Triangles)</span>
+            <span class="legend-item"><i class="swatch sw-pos"></i><strong>+1</strong> Foreground Silhouette Ridge (Culled Cliff)</span>
+          </div>
+          <div class="single-inspect">
+            <figure class="inspect-frame">
+              <figcaption>Balanced-Ternary Depth Discontinuity Classifier Map</figcaption>
+              <img id="img-ternary" alt="Ternary discontinuity mask" />
+              <div class="img-placeholder" id="ph-ternary">Run reconstruction to inspect</div>
+            </figure>
+          </div>
+        </div>
+
+        <!-- Tab 5: Pipeline Telemetry & Ternary Core Stats -->
+        <div class="tab-pane" id="pane-telemetry">
+          <div class="telemetry-grid">
+            <div class="tele-card">
+              <h3>Pipeline Execution Breakdown</h3>
+              <div id="tele-summary" class="tele-summary">No completed job yet.</div>
+              <div id="tele-stages" class="stages-list"></div>
+            </div>
+
+            <div class="tele-card">
+              <h3>Ternary 5-Trit/Byte Depth Codec</h3>
+              <div id="codec-stats" class="stats-kv">
+                <div class="empty-note">Run a job with Ternary Codec enabled to see live compression &amp; PSNR metrics.</div>
+              </div>
+            </div>
+
+            <div class="tele-card tele-card-wide">
+              <div class="tele-card-head">
+                <h3>Balanced Ternary Core Live Benchmark (ALU / VM / ECC / Codec)</h3>
+                <button type="button" class="btn btn-sm btn-accent" id="btn-benchmark-panel">Run Live Benchmark</button>
+              </div>
+              <pre id="benchmark-output" class="code-box">Click "Run Live Benchmark" to execute TernaryALU, TernaryVM (30-opcode ISA), TernaryECCMemory (SECDED), and 5-trit/byte packing benchmarks on this workstation.</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

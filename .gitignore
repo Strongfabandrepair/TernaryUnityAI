@@ -1,0 +1,84 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Models, caches, and generated outputs
+models/
+Models/
+outputs/
+*.onnx
+*.onnx.data
+*.pth
+*.pt
+*.safetensors
+*.bin
+*.ckpt
+*.glb
+*.gltf
+*.ply
+*.obj
+*.mtl
+!examples/sample_scenes/*
+
+# Local config & secrets
+.env
+.env.*
+config/cluster.yaml
+config/cluster.local.yaml
+*.key
+*.pem
+
+# Logs
+*.log
+logs/
+
+# Unity generated folders
+UnityProject/Library/
+UnityProject/Temp/
+UnityProject/Obj/
+UnityProject/Build/
+UnityProject/Builds/
+UnityProject/Logs/
+UnityProject/UserSettings/
+UnityProject/MemoryCaptures/
+UnityProject/Recordings/
+UnityProject/*.csproj
+UnityProject/*.unityproj
+UnityProject/*.sln
+UnityProject/*.suo
+UnityProject/*.tmp
+UnityProject/*.user
+UnityProject/*.userprefs
+UnityProject/*.pidb
+UnityProject/*.booproj
+UnityProject/*.svd
+UnityProject/*.pdb
+UnityProject/*.mdb
+UnityProject/*.opendb
+UnityProject/*.VC.db
+UnityProject/Assets/AssetStoreTools*
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

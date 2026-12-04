@@ -1,0 +1,28 @@
+# TernaryUnityAI v2 — Lightweight Edge NPU/iGPU Worker (e.g., microdesktop Beelink SER9 Ryzen AI 9 HX 370)
+#
+# Execution provider priority on Ryzen AI:
+#   1. VitisAIExecutionProvider (AMD Ryzen AI XDNA 2 NPU, if Ryzen AI stack installed)
+#   2. DmlExecutionProvider     (AMD Radeon 890M iGPU via onnxruntime-directml)
+#   3. CPUExecutionProvider     (fallback)
+#
+# IMPORTANT: Do NOT install both `onnxruntime` and `onnxruntime-directml` in the same venv.
+
+onnxruntime-directml>=1.21.0
+huggingface-hub>=0.28.0
+
+# Lightweight Vision & Serialization
+numpy>=1.26.4,<2.3.0
+pillow>=11.0.0
+opencv-python-headless>=4.10.0
+
+# Edge Worker FastAPI Server
+fastapi>=0.115.0
+uvicorn[standard]>=0.34.0
+httpx>=0.28.0
+pydantic>=2.10.0
+pydantic-settings>=2.7.0
+python-multipart>=0.0.20
+msgpack>=1.1.0
+pyyaml>=6.0.2
+loguru>=0.7.3
+psutil>=6.0.0

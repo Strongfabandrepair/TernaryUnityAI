@@ -1,0 +1,960 @@
+"""Distributed compute scheduler across ``cyberpowerpc`` and ``microdesktop``.
+
+Orchestrates 2D-to-3D reconstruction jobs across the RTX 5070 GPU + i9-14900F
+workstation and the Beelink SER9 AMD Ryzen AI NPU/DirectML edge worker with
+automatic circuit-breaker failover, parallel high-quality execution, balanced-
+ternary 5-trit/byte compression stats, and work-stealing batch fanout.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import time
+import uuid
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import numpy as np
+from PIL import Image
+
+from .registry import NodeRegistry
+from .schemas import (
+    BatchResult,
+    EdgeInferenceResponse,
+    JobEvent,
+    ReconstructRequest,
+    ReconstructResponse,
+    StageExecution,
+    TernaryCodecStats,
+    utc_now_iso,
+)
+
+
+def decode_image_bytes(image_bytes: bytes) -> np.ndarray:
+    """Decode raw PNG/JPEG/WebP bytes into an HxWx3 uint8 RGB NumPy array."""
+    with Image.open(io.BytesIO(image_bytes)) as img:
+        return np.asarray(img.convert("RGB"), dtype=np.uint8)
+
+
+def _encode_png_bytes(rgb: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _normalize_depth_output(result: Any, default_backend: str, default_model: str) -> tuple[np.ndarray, float, str, str]:
+    if hasattr(result, "depth"):
+        depth = np.asarray(result.depth, dtype=np.float32)
+        ms = float(getattr(result, "inference_ms", 0.0))
+        backend = str(
+            getattr(result, "backend", None)
+            or getattr(result, "device", None)
+            or default_backend
+        )
+        model_id = str(getattr(result, "model_id", default_model))
+        return depth, ms, backend, model_id
+    return np.asarray(result, dtype=np.float32), 0.0, default_backend, default_model
+
+
+def _normalize_segment_output(result: Any) -> tuple[np.ndarray, float, str]:
+    if isinstance(result, tuple) and len(result) >= 3:
+        return np.asarray(result[0], dtype=np.float32), float(result[1]), str(result[2])
+    if hasattr(result, "mask"):
+        return (
+            np.asarray(result.mask, dtype=np.float32),
+            float(getattr(result, "inference_ms", 0.0)),
+            str(getattr(result, "backend", "local-segmenter")),
+        )
+    return np.asarray(result, dtype=np.float32), 0.0, "local-segmenter"
+
+
+def _extract_mesh_files(mesh_result: Any, job_dir: Path) -> tuple[dict[str, str], int, int, int]:
+    """Extract exported file paths and mesh counts from ``MeshBuildResult``."""
+    files: dict[str, str] = {}
+
+    # 1. Check explicit dict attribute (`files` or `exported_files`)
+    for dict_attr in ("files", "exported_files", "artifacts"):
+        raw = getattr(mesh_result, dict_attr, None)
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if v:
+                    files[str(k)] = Path(v).name
+
+    # 2. Check common named Path attributes on MeshBuildResult
+    attr_map = {
+        "glb": ("glb_path", "glb"),
+        "obj": ("obj_path", "obj"),
+        "mtl": ("mtl_path", "mtl"),
+        "ply": ("ply_path", "ply"),
+        "depth_colormap": ("depth_colormap_path", "depth_map_path", "depth_colormap"),
+        "normal_map": ("normal_map_path", "normal_path", "normal_map"),
+        "ternary_mask": ("ternary_mask_path", "mask_path", "ternary_mask"),
+        "albedo": ("albedo_path", "texture_path", "albedo"),
+    }
+    for key, candidates in attr_map.items():
+        if key in files:
+            continue
+        for attr in candidates:
+            val = getattr(mesh_result, attr, None)
+            if val:
+                files[key] = Path(val).name
+                break
+
+    # 3. Fallback directory scan for any generated files in job_dir
+    if job_dir.exists():
+        for p in sorted(job_dir.iterdir()):
+            if not p.is_file():
+                continue
+            suf = p.suffix.lower().lstrip(".")
+            name_lower = p.name.lower()
+            if suf in ("glb", "obj", "ply", "mtl") and suf not in files:
+                files[suf] = p.name
+            elif "depth" in name_lower and suf == "png" and "depth_colormap" not in files:
+                files["depth_colormap"] = p.name
+            elif "normal" in name_lower and suf == "png" and "normal_map" not in files:
+                files["normal_map"] = p.name
+            elif "ternary" in name_lower and suf == "png" and "ternary_mask" not in files:
+                files["ternary_mask"] = p.name
+            elif "albedo" in name_lower and suf == "png" and "albedo" not in files:
+                files["albedo"] = p.name
+
+    vertex_count = int(getattr(mesh_result, "vertex_count", 0) or getattr(mesh_result, "num_vertices", 0) or 0)
+    face_count = int(getattr(mesh_result, "face_count", 0) or getattr(mesh_result, "num_faces", 0) or 0)
+    culled_faces = int(getattr(mesh_result, "culled_faces", 0) or getattr(mesh_result, "discontinuity_culled_faces", 0) or 0)
+    return files, vertex_count, face_count, culled_faces
+
+
+class DistributedScheduler:
+    """Heterogeneous GPU + Edge NPU job orchestrator with failover."""
+
+    def __init__(
+        self,
+        *,
+        settings: Any,
+        registry: NodeRegistry,
+        gpu_depth_estimator: Any | None = None,
+        onnx_depth_estimator: Any | None = None,
+        segmenter: Any | None = None,
+        mesh_builder: Any | None = None,
+        http_client: httpx.AsyncClient | None = None,
+        event_callback: Callable[[JobEvent], Awaitable[None]] | None = None,
+        max_job_history: int = 100,
+    ) -> None:
+        self.settings = settings
+        self.registry = registry
+        self._gpu_depth = gpu_depth_estimator
+        self._onnx_depth = onnx_depth_estimator
+        self._segmenter = segmenter
+        self._mesh_builder = mesh_builder
+        self._external_client = http_client is not None
+        self._client = http_client
+        self._event_callback = event_callback
+        self._max_job_history = max_job_history
+
+        self._gpu_lock = asyncio.Lock()
+        self._onnx_lock = asyncio.Lock()
+        self._jobs: OrderedDict[str, ReconstructResponse] = OrderedDict()
+        self.active_jobs: int = 0
+        self.total_jobs_completed: int = 0
+
+    def _ensure_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            timeout_s = float(getattr(self.settings, "edge_timeout_s", 2.0))
+            # Edge inference can take a few seconds on first run; connect timeout stays tight
+            read_timeout = max(15.0, timeout_s * 5.0)
+            # CRITICAL: trust_env=False so HTTP_PROXY never hijacks LAN/Tailscale RPC
+            self._client = httpx.AsyncClient(
+                trust_env=False,
+                timeout=httpx.Timeout(
+                    connect=timeout_s, read=read_timeout, write=10.0, pool=timeout_s
+                ),
+            )
+        return self._client
+
+    async def close(self) -> None:
+        if self._client is not None and not self._external_client:
+            await self._client.aclose()
+            self._client = None
+
+    async def _emit(self, event: JobEvent) -> None:
+        if self._event_callback is not None:
+            try:
+                await self._event_callback(event)
+            except Exception:
+                pass
+
+    def _edge_headers(self) -> dict[str, str]:
+        api_key = getattr(self.settings, "edge_api_key", None)
+        return {"X-Ternary-Key": api_key} if api_key else {}
+
+    def _get_models_dir(self) -> Path:
+        return Path(getattr(self.settings, "models_dir", Path("models")))
+
+    def _get_outputs_dir(self) -> Path:
+        out = Path(getattr(self.settings, "outputs_dir", Path("outputs")))
+        out.mkdir(parents=True, exist_ok=True)
+        return out
+
+    def _get_gpu_estimator(self) -> Any:
+        if self._gpu_depth is None:
+            from ternary_ai.ai.depth_gpu import GPUDepthEstimator
+
+            try:
+                self._gpu_depth = GPUDepthEstimator(models_dir=self._get_models_dir())
+            except TypeError:
+                self._gpu_depth = GPUDepthEstimator()
+        return self._gpu_depth
+
+    def _get_onnx_estimator(self) -> Any:
+        if self._onnx_depth is None:
+            from ternary_ai.ai.depth_onnx import ONNXDepthEstimator
+
+            try:
+                self._onnx_depth = ONNXDepthEstimator(models_dir=self._get_models_dir())
+            except TypeError:
+                self._onnx_depth = ONNXDepthEstimator()
+        return self._onnx_depth
+
+    def _get_segmenter(self) -> Any:
+        if self._segmenter is None:
+            from ternary_ai.ai.segmentation import ForegroundSegmenter
+
+            try:
+                self._segmenter = ForegroundSegmenter(models_dir=self._get_models_dir())
+            except TypeError:
+                self._segmenter = ForegroundSegmenter()
+        return self._segmenter
+
+    def _get_mesh_builder(self) -> Any:
+        if self._mesh_builder is None:
+            from ternary_ai.ai.mesh_builder import MeshBuilder
+
+            self._mesh_builder = MeshBuilder()
+        return self._mesh_builder
+
+    def _store_job(self, job: ReconstructResponse) -> None:
+        self._jobs[job.job_id] = job
+        self._jobs.move_to_end(job.job_id)
+        while len(self._jobs) > self._max_job_history:
+            self._jobs.popitem(last=False)
+
+    def get_job(self, job_id: str) -> ReconstructResponse | None:
+        return self._jobs.get(job_id)
+
+    def list_jobs(self) -> list[ReconstructResponse]:
+        return list(reversed(self._jobs.values()))
+
+    def get_job_dir(self, job_id: str) -> Path:
+        return self._get_outputs_dir() / job_id
+
+    async def _run_local_gpu_depth(
+        self, rgb: np.ndarray, quality: str
+    ) -> tuple[np.ndarray, float, str, str]:
+        async with self._gpu_lock:
+            t0 = time.perf_counter()
+            estimator = await asyncio.to_thread(self._get_gpu_estimator)
+            try:
+                result = await asyncio.to_thread(
+                    estimator.estimate, rgb, quality=quality
+                )
+            except TypeError:
+                result = await asyncio.to_thread(estimator.estimate, rgb)
+            elapsed = (time.perf_counter() - t0) * 1000.0
+        depth, ms, backend, model_id = _normalize_depth_output(
+            result, "pytorch-cuda", f"depth-v2-{quality}-hf"
+        )
+        return depth, (ms if ms > 0 else elapsed), backend, model_id
+
+    async def _run_local_cpu_depth(
+        self, rgb: np.ndarray
+    ) -> tuple[np.ndarray, float, str, str]:
+        async with self._onnx_lock:
+            t0 = time.perf_counter()
+            try:
+                estimator = await asyncio.to_thread(self._get_onnx_estimator)
+                result = await asyncio.to_thread(estimator.estimate, rgb)
+                elapsed = (time.perf_counter() - t0) * 1000.0
+                depth, ms, backend, model_id = _normalize_depth_output(
+                    result, "CPUExecutionProvider", "depth-v2-small-onnx"
+                )
+                return depth, (ms if ms > 0 else elapsed), backend, model_id
+            except Exception:
+                # Fallback to GPUDepthEstimator on CPU/default if ONNX model isn't cached
+                return await self._run_local_gpu_depth(rgb, "fast")
+
+    async def _run_local_segment(
+        self, rgb: np.ndarray, depth: np.ndarray | None = None
+    ) -> tuple[np.ndarray, float, str]:
+        t0 = time.perf_counter()
+        segmenter = await asyncio.to_thread(self._get_segmenter)
+        if hasattr(segmenter, "segment"):
+            try:
+                res = await asyncio.to_thread(segmenter.segment, rgb, depth=depth)
+            except TypeError:
+                res = await asyncio.to_thread(segmenter.segment, rgb)
+        else:
+            res = await asyncio.to_thread(segmenter, rgb)
+        elapsed = (time.perf_counter() - t0) * 1000.0
+        alpha, ms, backend = _normalize_segment_output(res)
+        return alpha, (ms if ms > 0 else elapsed), backend
+
+    async def _run_edge_depth(
+        self,
+        image_bytes: bytes,
+        *,
+        ternary_compress: bool,
+        ternary_ecc: bool,
+    ) -> tuple[np.ndarray, float, str, str, TernaryCodecStats | None]:
+        endpoint = self.registry.get_edge_endpoint()
+        if not endpoint:
+            raise RuntimeError("No active edge endpoint available")
+
+        client = self._ensure_client()
+        t0 = time.perf_counter()
+        try:
+            resp = await client.post(
+                f"{endpoint}/edge/v1/depth",
+                headers=self._edge_headers(),
+                files={"file": ("input.png", image_bytes, "image/png")},
+                data={
+                    "ternary_compress": "true" if ternary_compress else "false",
+                    "ternary_ecc": "true" if ternary_ecc else "false",
+                },
+            )
+            resp.raise_for_status()
+            edge_res = EdgeInferenceResponse.model_validate(resp.json())
+            rtt_ms = (time.perf_counter() - t0) * 1000.0
+            await self.registry.record_remote_success(
+                self.registry.edge_node_id, endpoint=endpoint, rtt_ms=rtt_ms
+            )
+        except Exception as exc:
+            await self.registry.record_remote_failure(
+                self.registry.edge_node_id, f"edge depth failed: {exc}"
+            )
+            raise
+
+        codec_stats: TernaryCodecStats | None = None
+        if edge_res.encoding == "ternary_5trit" and edge_res.ternary_meta:
+            from ternary_ai.ternary_core.quantizer import decode_depth_ternary
+
+            encoded_dict = dict(edge_res.ternary_meta)
+            encoded_dict["payload_b64"] = edge_res.payload_b64
+            depth = await asyncio.to_thread(decode_depth_ternary, encoded_dict)
+            codec_stats = TernaryCodecStats(
+                enabled=True,
+                ecc_enabled=bool(encoded_dict.get("ecc_enabled", ternary_ecc)),
+                orig_bytes=int(encoded_dict.get("orig_bytes", depth.nbytes)),
+                packed_bytes=int(encoded_dict.get("packed_bytes", 0)),
+                compression_ratio=float(encoded_dict.get("compression_ratio", 1.0)),
+                psnr_db=float(encoded_dict.get("psnr_db", 0.0)),
+                tile_size=int(encoded_dict.get("tile_size", 32)),
+                shape=[int(edge_res.height), int(edge_res.width)],
+                transport_used=True,
+            )
+        else:
+            raw_bytes = base64.b64decode(edge_res.payload_b64)
+            depth = (
+                np.frombuffer(raw_bytes, dtype=np.float16)
+                .reshape((edge_res.height, edge_res.width))
+                .astype(np.float32)
+            )
+
+        self.registry.record_job_completion(
+            self.registry.edge_node_id, edge_res.inference_ms
+        )
+        return (
+            depth,
+            edge_res.inference_ms,
+            f"edge:{edge_res.provider}",
+            edge_res.model_id,
+            codec_stats,
+        )
+
+    async def _run_edge_segment(
+        self, image_bytes: bytes
+    ) -> tuple[np.ndarray, float, str]:
+        endpoint = self.registry.get_edge_endpoint()
+        if not endpoint:
+            raise RuntimeError("No active edge endpoint available")
+
+        client = self._ensure_client()
+        t0 = time.perf_counter()
+        try:
+            resp = await client.post(
+                f"{endpoint}/edge/v1/segment",
+                headers=self._edge_headers(),
+                files={"file": ("input.png", image_bytes, "image/png")},
+            )
+            resp.raise_for_status()
+            edge_res = EdgeInferenceResponse.model_validate(resp.json())
+            rtt_ms = (time.perf_counter() - t0) * 1000.0
+            await self.registry.record_remote_success(
+                self.registry.edge_node_id, endpoint=endpoint, rtt_ms=rtt_ms
+            )
+        except Exception as exc:
+            await self.registry.record_remote_failure(
+                self.registry.edge_node_id, f"edge segment failed: {exc}"
+            )
+            raise
+
+        raw_bytes = base64.b64decode(edge_res.payload_b64)
+        alpha = (
+            np.frombuffer(raw_bytes, dtype=np.uint8)
+            .reshape((edge_res.height, edge_res.width))
+            .astype(np.float32)
+            / 255.0
+        )
+        self.registry.record_job_completion(
+            self.registry.edge_node_id, edge_res.inference_ms
+        )
+        return alpha, edge_res.inference_ms, f"edge:{edge_res.provider}"
+
+    async def reconstruct(
+        self,
+        image_bytes: bytes,
+        request: ReconstructRequest | None = None,
+        *,
+        job_id: str | None = None,
+    ) -> ReconstructResponse:
+        """Execute a single distributed 2D-to-3D reconstruction job."""
+        req = request or ReconstructRequest(
+            quality=getattr(self.settings, "default_quality", "balanced"),
+            routing_policy=getattr(self.settings, "routing_policy", "auto"),
+        )
+        jid = job_id or uuid.uuid4().hex[:12]
+        source_name = req.source_name or "upload.png"
+        t_start = time.perf_counter()
+
+        job = ReconstructResponse(
+            job_id=jid,
+            status="running",
+            source_name=source_name,
+            quality=req.quality,
+            routing_policy=req.routing_policy,
+        )
+        self._store_job(job)
+        self.active_jobs += 1
+        await self._emit(
+            JobEvent(
+                event="job_started",
+                job_id=jid,
+                payload={
+                    "source_name": source_name,
+                    "quality": req.quality,
+                    "routing_policy": req.routing_policy,
+                },
+            )
+        )
+
+        stages: list[StageExecution] = []
+        nodes_used: list[str] = []
+        failover_triggered = False
+        failover_reason: str | None = None
+        codec_stats: TernaryCodecStats | None = None
+        alpha_mask: np.ndarray | None = None
+        seg_backend: str | None = None
+        execution_mode = "local_gpu"
+
+        try:
+            rgb = await asyncio.to_thread(decode_image_bytes, image_bytes)
+            edge_ready = self.registry.is_edge_healthy()
+            primary_id = self.registry.primary_node_id
+            edge_id = self.registry.edge_node_id
+
+            policy = req.routing_policy
+
+            if policy == "local_cpu":
+                execution_mode = "local_cpu"
+                depth, d_ms, d_backend, d_model = await self._run_local_cpu_depth(rgb)
+                nodes_used.append(primary_id)
+                self.registry.record_job_completion(primary_id, d_ms)
+                stages.append(
+                    StageExecution(
+                        stage="depth_estimation",
+                        node_id=primary_id,
+                        backend=d_backend,
+                        duration_ms=round(d_ms, 2),
+                        detail=d_model,
+                    )
+                )
+                if req.isolate_foreground:
+                    alpha_mask, s_ms, seg_backend = await self._run_local_segment(
+                        rgb, depth=depth
+                    )
+                    stages.append(
+                        StageExecution(
+                            stage="foreground_segmentation",
+                            node_id=primary_id,
+                            backend=seg_backend,
+                            duration_ms=round(s_ms, 2),
+                        )
+                    )
+
+            elif policy == "local_gpu":
+                execution_mode = "local_gpu"
+                depth, d_ms, d_backend, d_model = await self._run_local_gpu_depth(
+                    rgb, req.quality
+                )
+                nodes_used.append(primary_id)
+                self.registry.record_job_completion(primary_id, d_ms)
+                stages.append(
+                    StageExecution(
+                        stage="depth_estimation",
+                        node_id=primary_id,
+                        backend=d_backend,
+                        duration_ms=round(d_ms, 2),
+                        detail=d_model,
+                    )
+                )
+                if req.isolate_foreground:
+                    alpha_mask, s_ms, seg_backend = await self._run_local_segment(
+                        rgb, depth=depth
+                    )
+                    stages.append(
+                        StageExecution(
+                            stage="foreground_segmentation",
+                            node_id=primary_id,
+                            backend=seg_backend,
+                            duration_ms=round(s_ms, 2),
+                        )
+                    )
+
+            elif policy == "prefer_edge" or (policy == "auto" and req.quality == "fast"):
+                # Offload depth (and optional segmentation) to microdesktop; fail over cleanly
+                if edge_ready:
+                    try:
+                        if req.isolate_foreground:
+                            (depth_out, seg_out) = await asyncio.gather(
+                                self._run_edge_depth(
+                                    image_bytes,
+                                    ternary_compress=req.ternary_compress,
+                                    ternary_ecc=req.ternary_ecc,
+                                ),
+                                self._run_edge_segment(image_bytes),
+                            )
+                            depth, d_ms, d_backend, d_model, codec_stats = depth_out
+                            alpha_mask, s_ms, seg_backend = seg_out
+                            stages.append(
+                                StageExecution(
+                                    stage="foreground_segmentation",
+                                    node_id=edge_id,
+                                    backend=seg_backend,
+                                    duration_ms=round(s_ms, 2),
+                                )
+                            )
+                        else:
+                            depth, d_ms, d_backend, d_model, codec_stats = (
+                                await self._run_edge_depth(
+                                    image_bytes,
+                                    ternary_compress=req.ternary_compress,
+                                    ternary_ecc=req.ternary_ecc,
+                                )
+                            )
+                        execution_mode = "edge_offload"
+                        nodes_used.append(edge_id)
+                        stages.insert(
+                            0,
+                            StageExecution(
+                                stage="depth_estimation",
+                                node_id=edge_id,
+                                backend=d_backend,
+                                duration_ms=round(d_ms, 2),
+                                detail=d_model,
+                            ),
+                        )
+                    except Exception as exc:
+                        failover_triggered = True
+                        failover_reason = f"Edge node error ({exc}); failed over to {primary_id}"
+                        execution_mode = "failover_local"
+                        depth, d_ms, d_backend, d_model = await self._run_local_gpu_depth(
+                            rgb, req.quality
+                        )
+                        nodes_used.append(primary_id)
+                        self.registry.record_job_completion(primary_id, d_ms)
+                        stages.append(
+                            StageExecution(
+                                stage="depth_estimation",
+                                node_id=primary_id,
+                                backend=d_backend,
+                                duration_ms=round(d_ms, 2),
+                                detail=f"{d_model} (failover)",
+                            )
+                        )
+                        if req.isolate_foreground and alpha_mask is None:
+                            alpha_mask, s_ms, seg_backend = await self._run_local_segment(
+                                rgb, depth=depth
+                            )
+                            stages.append(
+                                StageExecution(
+                                    stage="foreground_segmentation",
+                                    node_id=primary_id,
+                                    backend=seg_backend,
+                                    duration_ms=round(s_ms, 2),
+                                )
+                            )
+                else:
+                    failover_triggered = True
+                    failover_reason = f"{edge_id} offline or circuit OPEN; routed to {primary_id}"
+                    execution_mode = "failover_local"
+                    depth, d_ms, d_backend, d_model = await self._run_local_gpu_depth(
+                        rgb, req.quality
+                    )
+                    nodes_used.append(primary_id)
+                    self.registry.record_job_completion(primary_id, d_ms)
+                    stages.append(
+                        StageExecution(
+                            stage="depth_estimation",
+                            node_id=primary_id,
+                            backend=d_backend,
+                            duration_ms=round(d_ms, 2),
+                            detail=f"{d_model} (failover)",
+                        )
+                    )
+                    if req.isolate_foreground:
+                        alpha_mask, s_ms, seg_backend = await self._run_local_segment(
+                            rgb, depth=depth
+                        )
+                        stages.append(
+                            StageExecution(
+                                stage="foreground_segmentation",
+                                node_id=primary_id,
+                                backend=seg_backend,
+                                duration_ms=round(s_ms, 2),
+                            )
+                        )
+
+            else:
+                # policy == "auto" and quality in ("balanced", "high")
+                # Run GPU depth on cyberpowerpc IN PARALLEL with edge foreground
+                # segmentation on microdesktop when healthy!
+                if edge_ready and (req.isolate_foreground or req.quality == "high"):
+                    execution_mode = "distributed_parallel"
+
+                    async def _edge_assist() -> tuple[np.ndarray, float, str] | None:
+                        try:
+                            return await self._run_edge_segment(image_bytes)
+                        except Exception:
+                            return None
+
+                    depth_out, edge_seg_out = await asyncio.gather(
+                        self._run_local_gpu_depth(rgb, req.quality),
+                        _edge_assist(),
+                    )
+                    depth, d_ms, d_backend, d_model = depth_out
+                    nodes_used.append(primary_id)
+                    self.registry.record_job_completion(primary_id, d_ms)
+                    stages.append(
+                        StageExecution(
+                            stage="depth_estimation",
+                            node_id=primary_id,
+                            backend=d_backend,
+                            duration_ms=round(d_ms, 2),
+                            detail=d_model,
+                        )
+                    )
+
+                    if edge_seg_out is not None:
+                        e_mask, s_ms, seg_backend = edge_seg_out
+                        nodes_used.append(edge_id)
+                        stages.append(
+                            StageExecution(
+                                stage="foreground_segmentation",
+                                node_id=edge_id,
+                                backend=seg_backend,
+                                duration_ms=round(s_ms, 2),
+                                detail="parallel edge assist",
+                            )
+                        )
+                        if req.isolate_foreground:
+                            alpha_mask = e_mask
+                    elif req.isolate_foreground:
+                        failover_triggered = True
+                        failover_reason = (
+                            f"Edge segmentation failed; fell back to local on {primary_id}"
+                        )
+                        alpha_mask, s_ms, seg_backend = await self._run_local_segment(
+                            rgb, depth=depth
+                        )
+                        stages.append(
+                            StageExecution(
+                                stage="foreground_segmentation",
+                                node_id=primary_id,
+                                backend=seg_backend,
+                                duration_ms=round(s_ms, 2),
+                                detail="failover",
+                            )
+                        )
+                else:
+                    execution_mode = "local_gpu"
+                    depth, d_ms, d_backend, d_model = await self._run_local_gpu_depth(
+                        rgb, req.quality
+                    )
+                    nodes_used.append(primary_id)
+                    self.registry.record_job_completion(primary_id, d_ms)
+                    stages.append(
+                        StageExecution(
+                            stage="depth_estimation",
+                            node_id=primary_id,
+                            backend=d_backend,
+                            duration_ms=round(d_ms, 2),
+                            detail=d_model,
+                        )
+                    )
+                    if req.isolate_foreground:
+                        alpha_mask, s_ms, seg_backend = await self._run_local_segment(
+                            rgb, depth=depth
+                        )
+                        stages.append(
+                            StageExecution(
+                                stage="foreground_segmentation",
+                                node_id=primary_id,
+                                backend=seg_backend,
+                                duration_ms=round(s_ms, 2),
+                            )
+                        )
+
+            await self._emit(
+                JobEvent(
+                    event="job_stage",
+                    job_id=jid,
+                    payload={"stage": "depth_estimation", "nodes_used": nodes_used},
+                )
+            )
+
+            # Balanced-ternary 5-trit/byte codec telemetry (and optional ECC)
+            if req.ternary_compress and codec_stats is None:
+                t_codec = time.perf_counter()
+                from ternary_ai.ternary_core.quantizer import encode_depth_ternary
+
+                encoded = await asyncio.to_thread(
+                    encode_depth_ternary, depth, use_ecc=req.ternary_ecc
+                )
+                codec_ms = (time.perf_counter() - t_codec) * 1000.0
+                codec_stats = TernaryCodecStats(
+                    enabled=True,
+                    ecc_enabled=bool(encoded.get("ecc_enabled", req.ternary_ecc)),
+                    orig_bytes=int(encoded.get("orig_bytes", depth.nbytes)),
+                    packed_bytes=int(encoded.get("packed_bytes", 0)),
+                    compression_ratio=float(encoded.get("compression_ratio", 1.0)),
+                    psnr_db=float(encoded.get("psnr_db", 0.0)),
+                    tile_size=int(encoded.get("tile_size", 32)),
+                    shape=[int(x) for x in encoded.get("shape", list(depth.shape))],
+                    transport_used=False,
+                )
+                stages.append(
+                    StageExecution(
+                        stage="ternary_codec",
+                        node_id=primary_id,
+                        backend="TernaryCore-5trit",
+                        duration_ms=round(codec_ms, 2),
+                        detail=f"{codec_stats.compression_ratio:.1f}x / {codec_stats.psnr_db:.1f} dB",
+                    )
+                )
+
+            # PBR 3D Mesh reconstruction on cyberpowerpc i9-14900F
+            job_dir = self.get_job_dir(jid)
+            job_dir.mkdir(parents=True, exist_ok=True)
+            t_mesh = time.perf_counter()
+            builder = await asyncio.to_thread(self._get_mesh_builder)
+            mesh_result = await asyncio.to_thread(
+                builder.build,
+                rgb,
+                depth,
+                mask=alpha_mask,
+                depth_scale=req.depth_scale,
+                fov_deg=req.fov_deg,
+                max_grid=req.max_grid,
+                discontinuity_threshold=req.discontinuity_threshold,
+                smooth_iters=req.smooth_iters,
+                output_dir=job_dir,
+                job_id=jid,
+                export_formats=tuple(req.export_formats),
+            )
+            mesh_ms = (time.perf_counter() - t_mesh) * 1000.0
+
+            if primary_id not in nodes_used:
+                nodes_used.append(primary_id)
+            stages.append(
+                StageExecution(
+                    stage="mesh_reconstruction",
+                    node_id=primary_id,
+                    backend="MeshBuilder-PBR",
+                    duration_ms=round(mesh_ms, 2),
+                    detail=f"grid={req.max_grid}, formats={','.join(req.export_formats)}",
+                )
+            )
+
+            files, v_count, f_count, c_faces = _extract_mesh_files(mesh_result, job_dir)
+            urls = {
+                key: f"/api/v1/jobs/{jid}/files/{fname}"
+                for key, fname in files.items()
+            }
+
+            total_ms = (time.perf_counter() - t_start) * 1000.0
+            completed = ReconstructResponse(
+                job_id=jid,
+                status="completed",
+                created_at=job.created_at,
+                completed_at=utc_now_iso(),
+                source_name=source_name,
+                quality=req.quality,
+                routing_policy=req.routing_policy,
+                execution_mode=execution_mode,
+                nodes_used=nodes_used,
+                failover_triggered=failover_triggered,
+                failover_reason=failover_reason,
+                total_ms=round(total_ms, 2),
+                stages=stages,
+                vertex_count=v_count,
+                face_count=f_count,
+                culled_faces=c_faces,
+                depth_backend=d_backend,
+                depth_model=d_model,
+                segmentation_backend=seg_backend,
+                ternary_codec=codec_stats,
+                files=files,
+                urls=urls,
+            )
+            self._store_job(completed)
+            self.total_jobs_completed += 1
+            await self._emit(
+                JobEvent(
+                    event="job_completed",
+                    job_id=jid,
+                    payload=completed.model_dump(),
+                )
+            )
+            return completed
+
+        except Exception as exc:
+            total_ms = (time.perf_counter() - t_start) * 1000.0
+            failed = ReconstructResponse(
+                job_id=jid,
+                status="failed",
+                created_at=job.created_at,
+                completed_at=utc_now_iso(),
+                source_name=source_name,
+                quality=req.quality,
+                routing_policy=req.routing_policy,
+                execution_mode=execution_mode,
+                nodes_used=nodes_used,
+                failover_triggered=failover_triggered,
+                failover_reason=failover_reason,
+                total_ms=round(total_ms, 2),
+                stages=stages,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            self._store_job(failed)
+            await self._emit(
+                JobEvent(
+                    event="job_failed",
+                    job_id=jid,
+                    payload={"error": failed.error, "source_name": source_name},
+                )
+            )
+            return failed
+
+        finally:
+            self.active_jobs = max(0, self.active_jobs - 1)
+
+    async def reconstruct_batch(
+        self,
+        items: list[tuple[str, bytes]],
+        request: ReconstructRequest | None = None,
+    ) -> BatchResult:
+        """Work-stealing concurrent fanout across ``cyberpowerpc`` and ``microdesktop``."""
+        batch_id = f"batch_{uuid.uuid4().hex[:10]}"
+        base_req = request or ReconstructRequest(
+            quality=getattr(self.settings, "default_quality", "balanced"),
+            routing_policy=getattr(self.settings, "routing_policy", "auto"),
+        )
+        t0 = time.perf_counter()
+
+        queue: asyncio.Queue[tuple[int, str, bytes]] = asyncio.Queue()
+        for idx, (fname, data) in enumerate(items):
+            queue.put_nowait((idx, fname, data))
+
+        results: list[ReconstructResponse | None] = [None] * len(items)
+        node_counts: dict[str, int] = {}
+
+        async def _worker(worker_policy: str) -> None:
+            while True:
+                try:
+                    idx, fname, data = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    item_req = base_req.model_copy(
+                        update={
+                            "source_name": fname,
+                            "routing_policy": worker_policy,
+                        }
+                    )
+                    res = await self.reconstruct(data, item_req)
+                    results[idx] = res
+                    lead_node = (
+                        res.nodes_used[0]
+                        if res.nodes_used
+                        else self.registry.primary_node_id
+                    )
+                    node_counts[lead_node] = node_counts.get(lead_node, 0) + 1
+                finally:
+                    queue.task_done()
+
+        workers: list[asyncio.Task[None]] = []
+        if base_req.routing_policy == "local_cpu":
+            workers.append(asyncio.create_task(_worker("local_cpu")))
+        elif base_req.routing_policy == "local_gpu":
+            workers.append(asyncio.create_task(_worker("local_gpu")))
+        else:
+            # Work-stealing fanout: primary GPU worker + concurrent edge worker if healthy
+            workers.append(asyncio.create_task(_worker("local_gpu")))
+            if self.registry.is_edge_healthy() and len(items) > 1:
+                workers.append(asyncio.create_task(_worker("prefer_edge")))
+            elif base_req.routing_policy == "prefer_edge" and len(items) == 1:
+                workers[0].cancel()
+                try:
+                    await workers[0]
+                except asyncio.CancelledError:
+                    pass
+                workers = [asyncio.create_task(_worker("prefer_edge"))]
+
+        if workers:
+            await asyncio.gather(*workers)
+
+        final_jobs = [r for r in results if r is not None]
+        succeeded = sum(1 for j in final_jobs if j.status == "completed")
+        failed = len(final_jobs) - succeeded
+        nodes_used = sorted(node_counts.keys())
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+        batch_res = BatchResult(
+            batch_id=batch_id,
+            total_items=len(items),
+            succeeded=succeeded,
+            failed=failed,
+            total_ms=total_ms,
+            nodes_used=nodes_used,
+            node_item_counts=node_counts,
+            jobs=final_jobs,
+        )
+        await self._emit(
+            JobEvent(
+                event="batch_completed",
+                job_id=batch_id,
+                payload={
+                    "batch_id": batch_id,
+                    "total_items": len(items),
+                    "succeeded": succeeded,
+                    "failed": failed,
+                    "node_item_counts": node_counts,
+                    "total_ms": total_ms,
+                },
+            )
+        )
+        return batch_res
