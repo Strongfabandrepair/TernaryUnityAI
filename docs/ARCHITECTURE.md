@@ -94,8 +94,11 @@ flowchart LR
   3. `CUDAExecutionProvider` (NVIDIA CUDA ONNX, if present)
   4. `CPUExecutionProvider` (Universal fallback)
 
-### Stage 2 — Foreground Segmentation (`ternary_ai/ai/segmentation.py`)
-* `ForegroundSegmenter` uses cached **BiRefNet ONNX** (`birefnet-onnx`) when available, or falls back to a zero-download depth-and-border-contrast saliency alpha matte (`depth-saliency-fallback`) so foreground isolation always works out of the box.
+### Stage 2 — Foreground Segmentation & Subject Matting (`ternary_ai/ai/segmentation.py`)
+* `ForegroundSegmenter` supports a three-tier cascade with zero-download safety on fresh installs:
+  1. **BRIA `RMBG-1.4` CUDA (`rmbg-1.4-hf`)**: Optional lazy-loaded PyTorch CUDA foreground matte (~280 ms on RTX 5070), strictly gated by CUDA availability + local cache unless `auto_download=True`. In `balanced`/`high` full-scene builds, `DistributedScheduler` automatically passes a cached `RMBG-1.4` subject mask (`fg_subject_mask`) into the Two-Layer LDM builder for razor-sharp subject silhouettes without clipping hair or temples.
+  2. **BiRefNet ONNX (`birefnet-onnx`)**: High-resolution ONNX Runtime foreground segmentation when cached locally (or on `microdesktop`).
+  3. **Depth-and-Border-Contrast Saliency (`depth-saliency-fallback`)**: Zero-download fallback ensuring foreground isolation always succeeds on CPU-only or offline environments.
 
 ### Stage 3 — Balanced Ternary Core (`ternary_ai/ternary_core/`)
 Unlike superficial wrappers, `TernaryCore` is both a complete balanced-ternary computing engine and an active stage inside the 3D pipeline:
@@ -109,13 +112,13 @@ Unlike superficial wrappers, `TernaryCore` is both a complete balanced-ternary c
 | `quantizer.py` | **BitNet b1.58-style Centered AbsMean Quantizer & 5-Trit/Byte Base-3 Codec**: packs 5 trits per byte ($3^5 = 243 \le 256$, 1.6 bits/trit → **~20× smaller than FP32** with >31 dB PSNR on depth fields), with optional SECDED ECC protection for resilient `microdesktop` ↔ `cyberpowerpc` depth transport. |
 | `depth_mask.py` | **Balanced Ternary Depth-Discontinuity Classifier (`{-1, 0, +1}`)**: compares every pixel's 4-neighbor jump against `discontinuity_threshold` and classifies it as `-1` (background/occluded drop), `0` (smooth surface → fuse triangles), or `+1` (foreground silhouette ridge → cut mesh edge). |
 
-### Stage 4 — Edge-Aware PBR Mesh Reconstruction (`ternary_ai/ai/mesh_builder.py`)
-`MeshBuilder.build()` performs:
-1. **Perspective Camera Unprojection**: Projects depth `[0, 1]` into 3D camera space using configurable `fov_deg`, `depth_scale`, and grid resolution `max_grid` (default `256`).
-2. **Balanced-Ternary Cliff Culling**: Uses the `{-1, 0, +1}` mask (plus optional foreground alpha mask) to strip stretched "rubber-sheet" triangles spanning foreground-to-background depth jumps.
-3. **Vectorized Laplacian Smoothing & Vertex Normals**: Smooths surface micro-noise and computes area-weighted vertex normals.
-4. **Analytical PBR Map Synthesis**: Generates tangent-space **Normal**, **Ambient Occlusion (AO)**, and **Roughness** textures directly from surface geometry and luminance cues.
-5. **Multi-Format Export**: Emits embedded-texture glTF 2.0 binary (`.glb`), Wavefront `.obj` + `.mtl`, vertex-colored `.ply`, and diagnostic PNGs (`albedo.png`, `depth_colormap.png`, `normal_map.png`, `ternary_mask.png`, `ao_map.png`, `roughness_map.png`). Optional `open3d` Screened Poisson reconstruction is also supported when installed.
+### Stage 4 — Seamless Two-Layer Layered Depth Mesh (`ternary_ai/ai/mesh_builder.py`)
+`MeshBuilder.build()` (`reconstructed_with="layered-depth-mesh"`) replaces fragile single-layer heightfields with a watertight two-layer PBR mesh pipeline:
+1. **Pure Depth-Space Denoising & Inverse-Depth (`1/Z`) Projection**: Applies edge-preserving bilateral depth filtering (eliminating RGB-to-depth texture embossing) and robust percentile soft-clamping, then unprojects disparity into physically calibrated 3D camera space aligned to `fov_deg` (default `55.0°`), `depth_scale` (default `1.0`), optical-axis `camera_z` pivot, and quality-adaptive mesh resolution (`max_grid` default `384`; automatically maps `fast → 256`, `balanced → 384`, `high → 512` when left at `384`).
+2. **Balanced-Ternary Discontinuity & Two-Layer Separation**: Uses the `{-1, 0, +1}` mask (plus optional foreground alpha / `RMBG-1.4` subject mask) to separate foreground subjects from macro background cliffs without leaving black disocclusion holes.
+3. **Foreground Geometry Refinement**: Applies upper-head vertical pitch leveling, bounded-slope **Screened Poisson** harmonic dome inflation (`(-Δ + λ²)h = λ²`), pure 2D isotropic gradient-weighted face diffusion (zero 1D scanline shelves), downhill internal-skirt UV biasing, sub-pixel iso-contour snapping, rim-normal smoothing, and shrink-free Taubin surface smoothing.
+4. **RANSAC Planar Background & `Big-LaMa` CUDA Inpainting**: Fits architectural background planes via RANSAC (eliminating wall bowing) and inpaints behind the dilated foreground silhouette using locally cached **Big-LaMa TorchScript on CUDA** (`models/big-lama/big-lama.pt`), gracefully falling back to layered OpenCV inpainting on CPU or fresh installs.
+5. **Native 2-Primitive GLB, PBR Maps & Studio Viewport**: Exports foreground and background as separate full-resolution glTF 2.0 primitives (`trimesh.Scene({"foreground", "background"})`) so neither layer loses resolution to atlas halving, synthesizes denoised cliff-zeroed tangent-space **Normal**, **AO**, and **Roughness** maps, and returns `camera_z` + `fov_deg` so the Three.js Web Studio (`NeutralToneMapping`, neutral Studio default lights) frames the mesh along its exact optical axis. Also exports Wavefront `.obj` + `.mtl`, vertex-colored `.ply`, and diagnostic PNGs (`albedo.png`, `depth_colormap.png`, `normal_map.png`, `ternary_mask.png`, `ao_map.png`, `roughness_map.png`). Optional `open3d` Screened Poisson surface reconstruction is also supported when installed.
 
 ---
 

@@ -249,6 +249,37 @@ def test_mesh_builder_with_foreground_mask(tmp_path: Path) -> None:
         assert im.mode == "RGBA"
 
 
+def test_mesh_builder_and_segmenter_fresh_install_cpu_fallback(tmp_path: Path) -> None:
+    """Verify clean zero-crash fallback on a fresh CPU-only machine with no RMBG/LaMa/BiRefNet cached."""
+    rgb, depth = _make_stepped_scene(96, 128)
+    empty_models = tmp_path / "empty_models"
+    empty_models.mkdir()
+
+    with (
+        patch("torch.cuda.is_available", return_value=False),
+        patch("ternary_ai.ai.mesh_builder.default_models_dir", return_value=empty_models),
+    ):
+        seg = ForegroundSegmenter(models_dir=empty_models, use_onnx=True, auto_download=False)
+        alpha, ms, backend = seg.segment(rgb, depth=depth)
+        assert alpha.shape == (96, 128)
+        assert backend == "depth-saliency-fallback"
+        assert ms >= 0.0
+
+        builder = MeshBuilder()
+        res = builder.build(
+            rgb,
+            depth,
+            fg_subject_mask=alpha,
+            max_grid=64,
+            output_dir=tmp_path / "fresh_cpu_out",
+            job_id="fresh_cpu",
+            export_formats=("glb", "obj", "ply"),
+        )
+        assert res.vertex_count > 100
+        assert res.face_count > 100
+        assert Path(res.files["glb"]).read_bytes()[:4] == b"glTF"
+
+
 def test_compute_pbr_maps_shapes_and_ranges() -> None:
     rgb, depth = _make_stepped_scene(64, 80)
     normal_rgb, ao_u8, rough_u8 = compute_pbr_maps(rgb, depth)

@@ -192,6 +192,70 @@ class ForegroundSegmenter:
         self._input_dtype: np.dtype[Any] = np.dtype(np.float32)
         self._active_provider: str | None = None
         self._onnx_init_attempted: bool = False
+        self._rmbg_model: Any = None
+        self._rmbg_device: str | None = None
+        self._rmbg_init_attempted: bool = False
+
+    def _try_load_rmbg_cuda(self) -> bool:
+        """Load cached briaai/RMBG-1.4 on PyTorch CUDA for razor-sharp RGB foreground matting."""
+        if not self.use_onnx or self._explicit_model_path is not None:
+            return False
+        if self._rmbg_model is not None:
+            return True
+        if self._rmbg_init_attempted:
+            return False
+        self._rmbg_init_attempted = True
+
+        try:
+            import torch
+
+            if not torch.cuda.is_available():
+                return False
+
+            hf_cache = self.models_dir / "hf_cache"
+            # Check local cache unless auto_download=True so offline/CI tests stay zero-download
+            cached_marker = hf_cache / "models--briaai--RMBG-1.4"
+            if not cached_marker.is_dir() and not self.auto_download:
+                return False
+
+            from transformers import AutoModelForImageSegmentation
+
+            model = AutoModelForImageSegmentation.from_pretrained(
+                "briaai/RMBG-1.4",
+                trust_remote_code=True,
+                cache_dir=str(hf_cache),
+                local_files_only=not self.auto_download,
+            )
+            model.eval().to("cuda")
+            self._rmbg_model = model
+            self._rmbg_device = "cuda"
+            self._active_provider = "PyTorchCUDA"
+            logger.info("RMBG-1.4 neural foreground segmenter loaded on CUDA.")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("RMBG-1.4 CUDA unavailable (%s); trying ONNX/fallback.", exc)
+            self._rmbg_model = None
+            return False
+
+    def _run_rmbg_cuda(self, rgb: np.ndarray) -> np.ndarray:
+        import torch
+        import torch.nn.functional as F
+
+        assert self._rmbg_model is not None
+        orig_h, orig_w = rgb.shape[:2]
+        rgb_copy = np.ascontiguousarray(rgb, dtype=np.uint8).copy()
+        inp = torch.from_numpy(rgb_copy).permute(2, 0, 1).unsqueeze(0).float().to("cuda") / 255.0
+        inp = F.interpolate(inp, size=(1024, 1024), mode="bilinear", align_corners=False)
+        inp = (inp - 0.5) / 1.0
+
+        with torch.inference_mode():
+            out = self._rmbg_model(inp)
+            logits = out[0][0]
+            pred = F.interpolate(logits.float(), size=(orig_h, orig_w), mode="bilinear", align_corners=False).squeeze()
+            p_min = pred.min()
+            p_max = pred.max()
+            alpha = ((pred - p_min) / (p_max - p_min + 1e-6)).clamp(0.0, 1.0)
+        return np.ascontiguousarray(alpha.detach().cpu().numpy(), dtype=np.float32)
 
     def _try_load_onnx(self) -> bool:
         if not self.use_onnx:
@@ -295,6 +359,14 @@ class ForegroundSegmenter:
         t0 = time.perf_counter()
 
         with self._lock:
+            if self._try_load_rmbg_cuda():
+                try:
+                    alpha = self._run_rmbg_cuda(rgb)
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    return alpha, round(elapsed_ms, 2), "rmbg-1.4:cuda"
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("RMBG-1.4 CUDA inference failed (%s); trying ONNX/fallback.", exc)
+
             if self._try_load_onnx():
                 try:
                     alpha = self._run_birefnet(rgb)

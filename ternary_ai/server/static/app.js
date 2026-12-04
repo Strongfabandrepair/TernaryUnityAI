@@ -17,7 +17,9 @@ const state = {
     lights: [],
     autoRotate: true,
     wireframe: false,
-    lightingMode: 0, // 0: Studio, 1: Neon Triad, 2: Bright Clay
+    lightingMode: 0, // 0: Studio (Neutral), 1: Ternary Neon, 2: Daylight
+    homeCameraPos: [0, 0, 2.35],
+    homeFov: 58,
   },
 };
 
@@ -36,15 +38,15 @@ async function initThreeViewport() {
     const height = container.clientHeight || 640;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.05, 100);
-    camera.position.set(0, 0.55, 2.8);
+    const camera = new THREE.PerspectiveCamera(58, width / height, 0.05, 100);
+    camera.position.set(0, 0, 2.35);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMapping = THREE.NeutralToneMapping ?? THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
@@ -52,25 +54,26 @@ async function initThreeViewport() {
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.autoRotate = state.three.autoRotate;
-    controls.autoRotateSpeed = 1.4;
+    controls.autoRotateSpeed = 0.85;
     controls.target.set(0, 0, 0);
 
     // Subtle spatial reference grid
     const grid = new THREE.GridHelper(6, 24, 0x22d3ee, 0x1e293b);
-    grid.position.y = -0.95;
-    grid.material.opacity = 0.25;
+    grid.position.y = -1.05;
+    grid.material.opacity = 0.2;
     grid.material.transparent = true;
     scene.add(grid);
 
-    // Three-point PBR lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.9);
-    const key = new THREE.DirectionalLight(0xffffff, 2.2);
-    key.position.set(3, 4, 4);
-    const fill = new THREE.DirectionalLight(0x22d3ee, 1.0);
-    fill.position.set(-4, 1.5, 2);
-    const rim = new THREE.DirectionalLight(0xa855f7, 1.1);
-    rim.position.set(0, 3, -4);
-    scene.add(hemi, key, fill, rim);
+    // True-to-life neutral studio lighting (preserves natural photo albedo & skin tones)
+    const ambient = new THREE.AmbientLight(0xffffff, 0.72);
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x94a3b8, 1.35);
+    const key = new THREE.DirectionalLight(0xfffcf8, 0.92);
+    key.position.set(2.2, 2.6, 4.2);
+    const fill = new THREE.DirectionalLight(0xf1f5f9, 0.48);
+    fill.position.set(-3.2, 1.2, 3.0);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.35);
+    rim.position.set(0, 2.5, -3.8);
+    scene.add(ambient, hemi, key, fill, rim);
 
     const modelGroup = new THREE.Group();
     scene.add(modelGroup);
@@ -85,7 +88,7 @@ async function initThreeViewport() {
       renderer,
       controls,
       modelGroup,
-      lights: [hemi, key, fill, rim],
+      lights: [hemi, key, fill, rim, ambient],
     };
 
     window.addEventListener("resize", () => {
@@ -128,7 +131,7 @@ function renderOfflineFallbackCanvas(container, albedoUrl) {
   container.appendChild(wrap);
 }
 
-async function loadGLBIntoViewport(glbUrl, fallbackImgUrl) {
+async function loadGLBIntoViewport(glbUrl, fallbackImgUrl, cameraMeta = null) {
   $("viewport-empty").style.display = "none";
 
   if (!state.three.ready) {
@@ -146,7 +149,30 @@ async function loadGLBIntoViewport(glbUrl, fallbackImgUrl) {
     const gltf = await loader.loadAsync(glbUrl);
     const root = gltf.scene || gltf.scenes[0];
 
-    // Normalize scale & center inside viewport
+    // Check embedded pinhole camera metadata so front view aligns pixel-for-pixel with source photo
+    let camZRaw = cameraMeta?.camera_z ?? null;
+    let fovDeg = cameraMeta?.fov_deg ?? 55.0;
+    root.traverse((obj) => {
+      if (camZRaw == null && obj.userData && typeof obj.userData.camera_z === "number") {
+        camZRaw = obj.userData.camera_z;
+      }
+      if (obj.userData && typeof obj.userData.fov_deg === "number") {
+        fovDeg = obj.userData.fov_deg;
+      }
+      if (obj.isMesh && obj.material) {
+        const maxAniso = state.three.renderer.capabilities.getMaxAnisotropy();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          m.wireframe = state.three.wireframe;
+          m.side = THREE.DoubleSide;
+          if (m.map) {
+            m.map.anisotropy = maxAniso;
+            m.map.needsUpdate = true;
+          }
+        });
+      }
+    });
+
     const box = new THREE.Box3().setFromObject(root);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
@@ -156,20 +182,28 @@ async function loadGLBIntoViewport(glbUrl, fallbackImgUrl) {
     const maxDim = Math.max(size.x, size.y, size.z, 0.001);
     const scale = 1.85 / maxDim;
     root.scale.setScalar(scale);
-    root.position.sub(center.multiplyScalar(scale));
 
-    root.traverse((obj) => {
-      if (obj.isMesh && obj.material) {
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        mats.forEach((m) => {
-          m.wireframe = state.three.wireframe;
-          m.side = THREE.DoubleSide;
-        });
-      }
-    });
+    // Keep optical-axis meshes centered around subject pivot (0, 0, 0) so original pinhole camera stays exact!
+    if (typeof camZRaw === "number" && camZRaw > 0.05) {
+      root.position.set(0, 0, 0);
+      const camZScaled = camZRaw * scale;
+      // Add subtle +6 deg FOV padding at the exact projection origin: zero parallax error + clean margin
+      const viewFov = Math.min(75, Math.max(35, fovDeg + 6));
+      camera.fov = viewFov;
+      camera.updateProjectionMatrix();
+      camera.position.set(0, 0, camZScaled);
+      state.three.homeCameraPos = [0, 0, camZScaled];
+      state.three.homeFov = viewFov;
+    } else {
+      root.position.sub(center.multiplyScalar(scale));
+      camera.fov = 50;
+      camera.updateProjectionMatrix();
+      camera.position.set(0, 0.05, 2.35);
+      state.three.homeCameraPos = [0, 0.05, 2.35];
+      state.three.homeFov = 50;
+    }
 
     modelGroup.add(root);
-    camera.position.set(0, 0.35, 2.55);
     controls.target.set(0, 0, 0);
     controls.update();
   } catch (err) {
@@ -194,34 +228,44 @@ function applyWireframe(enabled) {
 function cycleLighting() {
   if (!state.three.ready) return;
   state.three.lightingMode = (state.three.lightingMode + 1) % 3;
-  const [hemi, key, fill, rim] = state.three.lights;
+  const [hemi, key, fill, rim, ambient] = state.three.lights;
   const labels = ["Lighting: Studio", "Lighting: Ternary Neon", "Lighting: Daylight"];
   $("vp-lighting").textContent = labels[state.three.lightingMode];
 
   if (state.three.lightingMode === 0) {
-    hemi.intensity = 0.9;
-    key.color.setHex(0xffffff);
-    key.intensity = 2.2;
-    fill.color.setHex(0x22d3ee);
-    fill.intensity = 1.0;
-    rim.color.setHex(0xa855f7);
-    rim.intensity = 1.1;
+    // True-to-life neutral studio lighting
+    if (ambient) ambient.intensity = 0.72;
+    hemi.color.setHex(0xf8fafc);
+    hemi.groundColor.setHex(0x94a3b8);
+    hemi.intensity = 1.35;
+    key.color.setHex(0xfffcf8);
+    key.intensity = 0.92;
+    fill.color.setHex(0xf1f5f9);
+    fill.intensity = 0.48;
+    rim.color.setHex(0xffffff);
+    rim.intensity = 0.35;
   } else if (state.three.lightingMode === 1) {
+    if (ambient) ambient.intensity = 0.2;
+    hemi.color.setHex(0xdbeafe);
+    hemi.groundColor.setHex(0x0f172a);
     hemi.intensity = 0.45;
     key.color.setHex(0x22d3ee);
-    key.intensity = 2.6;
+    key.intensity = 2.2;
     fill.color.setHex(0xa855f7);
-    fill.intensity = 2.2;
+    fill.intensity = 1.8;
     rim.color.setHex(0x34d399);
-    rim.intensity = 1.9;
+    rim.intensity = 1.6;
   } else {
-    hemi.intensity = 1.6;
+    if (ambient) ambient.intensity = 0.85;
+    hemi.color.setHex(0xffffff);
+    hemi.groundColor.setHex(0xcbd5e1);
+    hemi.intensity = 1.45;
     key.color.setHex(0xfffbeb);
-    key.intensity = 2.6;
+    key.intensity = 1.15;
     fill.color.setHex(0xe0f2fe);
-    fill.intensity = 1.2;
+    fill.intensity = 0.55;
     rim.color.setHex(0xf8fafc);
-    rim.intensity = 0.8;
+    rim.intensity = 0.4;
   }
 }
 
@@ -531,7 +575,10 @@ function displayJobResult(job) {
   setInspectImage("img-ternary", "ph-ternary", urls.ternary_mask);
 
   if (urls.glb) {
-    loadGLBIntoViewport(urls.glb, urls.albedo || urls.depth_colormap);
+    loadGLBIntoViewport(urls.glb, urls.albedo || urls.depth_colormap, {
+      camera_z: job.camera_z,
+      fov_deg: job.fov_deg,
+    });
   }
 
   // Render Pipeline Telemetry
@@ -699,7 +746,10 @@ function wireUI() {
   $("vp-lighting").addEventListener("click", cycleLighting);
   $("vp-reset").addEventListener("click", () => {
     if (!state.three.ready) return;
-    state.three.camera.position.set(0, 0.35, 2.55);
+    const [hx, hy, hz] = state.three.homeCameraPos || [0, 0, 2.35];
+    state.three.camera.fov = state.three.homeFov || 58;
+    state.three.camera.updateProjectionMatrix();
+    state.three.camera.position.set(hx, hy, hz);
     state.three.controls.target.set(0, 0, 0);
     state.three.controls.update();
   });

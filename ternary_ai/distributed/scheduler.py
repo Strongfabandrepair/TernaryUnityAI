@@ -756,19 +756,49 @@ class DistributedScheduler:
                     )
                 )
 
+            # Optional neural RGB subject matte (cached RMBG-1.4 CUDA) for razor-sharp
+            # Two-Layer LDM silhouettes without clipping hair/temples (zero-download safe!)
+            fg_subject_mask: np.ndarray | None = None
+            if alpha_mask is None and req.quality in ("balanced", "high"):
+                try:
+                    seg = await asyncio.to_thread(self._get_segmenter)
+                    if hasattr(seg, "_try_load_rmbg_cuda") and await asyncio.to_thread(seg._try_load_rmbg_cuda):
+                        s_alpha, s_ms, s_back = await self._run_local_segment(rgb, depth=depth)
+                        fg_subject_mask = s_alpha
+                        stages.append(
+                            StageExecution(
+                                stage="subject_matting",
+                                node_id=primary_id,
+                                backend=s_back,
+                                duration_ms=round(s_ms, 2),
+                                detail="neural LDM silhouette",
+                            )
+                        )
+                except Exception:
+                    fg_subject_mask = None
+
             # PBR 3D Mesh reconstruction on cyberpowerpc i9-14900F
             job_dir = self.get_job_dir(jid)
             job_dir.mkdir(parents=True, exist_ok=True)
             t_mesh = time.perf_counter()
             builder = await asyncio.to_thread(self._get_mesh_builder)
+            # Quality-adaptive mesh resolution when caller leaves default 384
+            effective_grid = req.max_grid
+            if effective_grid == 384:
+                if req.quality == "high":
+                    effective_grid = 512
+                elif req.quality == "fast":
+                    effective_grid = 256
+
             mesh_result = await asyncio.to_thread(
                 builder.build,
                 rgb,
                 depth,
                 mask=alpha_mask,
+                fg_subject_mask=fg_subject_mask,
                 depth_scale=req.depth_scale,
                 fov_deg=req.fov_deg,
-                max_grid=req.max_grid,
+                max_grid=effective_grid,
                 discontinuity_threshold=req.discontinuity_threshold,
                 smooth_iters=req.smooth_iters,
                 output_dir=job_dir,
@@ -785,7 +815,7 @@ class DistributedScheduler:
                     node_id=primary_id,
                     backend="MeshBuilder-PBR",
                     duration_ms=round(mesh_ms, 2),
-                    detail=f"grid={req.max_grid}, formats={','.join(req.export_formats)}",
+                    detail=f"grid={effective_grid}, formats={','.join(req.export_formats)}",
                 )
             )
 
@@ -813,6 +843,8 @@ class DistributedScheduler:
                 vertex_count=v_count,
                 face_count=f_count,
                 culled_faces=c_faces,
+                camera_z=getattr(mesh_result, "camera_z", None),
+                fov_deg=float(getattr(mesh_result, "fov_deg", req.fov_deg)),
                 depth_backend=d_backend,
                 depth_model=d_model,
                 segmentation_backend=seg_backend,

@@ -125,6 +125,17 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         recommended_for="Optional neural foreground matting on microdesktop or cyberpowerpc",
         default_input_size=(1024, 1024),
     ),
+    "rmbg-1.4-hf": ModelSpec(
+        key="rmbg-1.4-hf",
+        repo_id="briaai/RMBG-1.4",
+        kind="hf_transformers",
+        task="segmentation",
+        approx_size_mb=176.0,
+        license="bria-rmbg-1.4 (non-commercial)",
+        description="BRIA RMBG-1.4 PyTorch CUDA neural foreground matte for razor-sharp LDM silhouettes.",
+        recommended_for="Optional RTX GPU subject matting for Two-Layer LDM (graceful depth fallback if absent)",
+        default_input_size=(1024, 1024),
+    ),
 }
 
 QUALITY_TO_HF_MODEL: dict[str, str] = {

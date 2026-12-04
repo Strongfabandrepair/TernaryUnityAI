@@ -38,29 +38,39 @@
           <span>TernaryUnityAI</span>
           <span class="version-badge">v2.0 Studio</span>
         </div>
-        <div class="brand-sub">Distributed 2D-to-3D Spatial AI &bull; Balanced Ternary (-1, 0, +1)</div>
+        <div class="brand-sub">Turn any 2D photo into an interactive 3D model &bull; RTX GPU + Edge NPU + Balanced Ternary</div>
       </div>
     </div>
 
     <div class="topbar-actions">
-      <div id="ws-pill" class="status-pill pill-muted" title="Telemetry WebSocket status">
+      <div id="ws-pill" class="status-pill pill-muted" title="Live connection status for real-time GPU, NPU, and job updates">
         <span class="dot"></span>
         <span id="ws-pill-text">Connecting WS</span>
       </div>
-      <button id="btn-probe" class="btn btn-secondary" type="button" title="Actively probe LAN and Tailscale cluster nodes">
+      <button
+        id="btn-settings-guide"
+        class="btn btn-accent"
+        type="button"
+        title="Open the plain-English guide explaining every setting, preset, and 3D export format"
+        aria-haspopup="dialog"
+        aria-controls="guide-drawer"
+      >
+        <span class="btn-icon guide-icon" aria-hidden="true">?</span> Settings Guide
+      </button>
+      <button id="btn-probe" class="btn btn-secondary" type="button" title="Check whether your RTX desktop and Beelink SER9 mini-PC are online right now">
         <span class="btn-icon">&#8635;</span> Probe Nodes
       </button>
-      <button id="btn-benchmark-top" class="btn btn-secondary" type="button" title="Run Balanced Ternary VM/ALU/Codec benchmark">
+      <button id="btn-benchmark-top" class="btn btn-secondary" type="button" title="Run a quick speed &amp; error-correction test of the Balanced Ternary math engine">
         <span class="btn-icon">&#9889;</span> Ternary Benchmark
       </button>
-      <a class="btn btn-ghost" href="/docs" target="_blank" rel="noopener">API Docs</a>
+      <a class="btn btn-ghost" href="/docs" target="_blank" rel="noopener" title="Open interactive developer REST API documentation">API Docs</a>
     </div>
   </header>
 
   <!-- Live Cluster Topology Bar -->
   <section class="topology-bar" aria-label="Distributed Cluster Topology">
     <!-- Primary Node: cyberpowerpc -->
-    <article class="node-card glass" id="card-primary">
+    <article class="node-card glass" id="card-primary" title="Your main desktop workstation — handles high-detail AI depth and 3D mesh building on the RTX 5070">
       <div class="node-header">
         <div>
           <div class="node-title">
@@ -101,20 +111,20 @@
     </article>
 
     <!-- Mesh Interconnect & Circuit Breaker -->
-    <div class="mesh-link glass" id="mesh-link">
+    <div class="mesh-link glass" id="mesh-link" title="Network bridge between your desktop and mini-PC — automatically switches back to your desktop if the mini-PC goes offline">
       <div class="mesh-link-label">LAN / TAILSCALE RPC</div>
       <div class="mesh-link-line">
         <span class="mesh-pulse"></span>
       </div>
       <div class="mesh-link-meta">
-        <span class="cb-badge cb-healthy" id="edge-cb-badge">CIRCUIT: HEALTHY</span>
-        <span class="rtt-badge" id="edge-rtt-badge">RTT: —</span>
+        <span class="cb-badge cb-healthy" id="edge-cb-badge" title="Circuit breaker safety switch: HEALTHY means the edge node is ready; OPEN means traffic safely stays on your main PC">CIRCUIT: HEALTHY</span>
+        <span class="rtt-badge" id="edge-rtt-badge" title="Round-trip network ping time between desktop and Beelink SER9">RTT: —</span>
       </div>
       <div class="mesh-endpoint" id="edge-endpoint-text">microdesktop:8091</div>
     </div>
 
     <!-- Edge Node: microdesktop -->
-    <article class="node-card glass" id="card-edge">
+    <article class="node-card glass" id="card-edge" title="Your quiet Beelink SER9 helper mini-PC — runs fast AI offload and background cutout tasks in parallel">
       <div class="node-header">
         <div>
           <div class="node-title">
@@ -171,7 +181,7 @@
           <img id="input-preview" class="input-preview" alt="Selected input preview" style="display:none;" />
           <div id="drop-placeholder" class="drop-placeholder">
             <div class="drop-icon">&#128444;</div>
-            <div class="drop-title">Drop 2D image here</div>
+            <div class="drop-title">Drop 2D photo here</div>
             <div class="drop-sub">or click to browse local files</div>
           </div>
         </div>
@@ -187,72 +197,171 @@
       <!-- Pipeline Controls -->
       <section class="panel glass">
         <div class="panel-header">
-          <h2>Reconstruction Pipeline</h2>
+          <div class="panel-title-wrap">
+            <h2>Reconstruction Pipeline</h2>
+            <button
+              type="button"
+              class="help-link-btn"
+              id="btn-open-guide-inline"
+              title="Open the complete plain-English Settings Guide"
+            >Guide</button>
+          </div>
           <span class="panel-hint">PBR + Ternary</span>
         </div>
 
+        <!-- One-Click Plain-English Use-Case Presets -->
+        <div class="presets-block" aria-label="Quick Use-Case Presets">
+          <div class="presets-header">
+            <div class="control-label-row">
+              <span class="section-mini-title preset-mini-title">Quick Use-Case Presets</span>
+              <button
+                type="button"
+                class="help-btn"
+                data-help="presets"
+                aria-label="Explain Quick Use-Case Presets"
+                title="Click for plain-English help"
+              >?</button>
+            </div>
+            <span class="preset-active-badge" id="preset-active-badge">Balanced</span>
+          </div>
+
+          <div class="preset-grid" id="preset-grid" role="group" aria-label="Choose a use-case preset">
+            <button type="button" class="preset-chip" data-preset="portrait" title="Lifelike faces &amp; people with smooth geometry and zero holes">
+              <span class="preset-chip-name">Natural Portrait</span>
+              <span class="preset-chip-sub">Faces &bull; Zero holes</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="scene" title="Full rooms, interiors, and landscapes with natural depth">
+              <span class="preset-chip-name">Room / Landscape</span>
+              <span class="preset-chip-sub">Full scenery depth</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="prop" title="Removes the background to build a floating 3D product or VR prop">
+              <span class="preset-chip-name">Isolated 3D Prop</span>
+              <span class="preset-chip-sub">Cutout for VR / 3D</span>
+            </button>
+            <button type="button" class="preset-chip" data-preset="draft" title="Fastest rough preview for rapid experimenting">
+              <span class="preset-chip-name">Quick Draft</span>
+              <span class="preset-chip-sub">Fastest preview</span>
+            </button>
+          </div>
+          <div class="control-hint preset-status-hint" id="preset-status-hint">
+            Pick a preset above to auto-tune every slider for your photo type.
+          </div>
+        </div>
+
+        <!-- Quality Tier -->
         <div class="control-group">
-          <label class="control-label">Quality Tier</label>
+          <div class="control-label-row">
+            <label class="control-label">Quality Tier</label>
+            <button type="button" class="help-btn" data-help="quality" aria-label="Explain Quality Tier" title="What does Quality Tier do?">?</button>
+          </div>
           <div class="segmented" id="quality-segment">
-            <button type="button" class="seg-btn" data-value="fast">Fast</button>
-            <button type="button" class="seg-btn active" data-value="balanced">Balanced</button>
-            <button type="button" class="seg-btn" data-value="high">High</button>
+            <button type="button" class="seg-btn" data-value="fast" title="Fastest preview — ideal for quick drafts and experimenting">Fast</button>
+            <button type="button" class="seg-btn active" data-value="balanced" title="Best everyday mix of speed and smooth 3D detail">Balanced</button>
+            <button type="button" class="seg-btn" data-value="high" title="Maximum facial and surface detail on your RTX 5070 GPU">High</button>
           </div>
+          <div class="control-hint" id="hint-quality">Everyday sweet spot — smooth detail for portraits &amp; rooms (~1 s).</div>
         </div>
 
+        <!-- Distributed Routing Policy -->
         <div class="control-group">
-          <label class="control-label" for="routing-select">Distributed Routing Policy</label>
+          <div class="control-label-row">
+            <label class="control-label" for="routing-select">Distributed Routing Policy</label>
+            <button type="button" class="help-btn" data-help="routing" aria-label="Explain Distributed Routing Policy" title="How are desktop GPU and mini-PC NPU used?">?</button>
+          </div>
           <select id="routing-select" class="select-input">
-            <option value="auto" selected>Auto (RTX 5070 + Edge NPU Parallel / Failover)</option>
-            <option value="prefer_edge">Prefer Edge (microdesktop NPU -&gt; auto failover)</option>
-            <option value="local_gpu">Local GPU Only (cyberpowerpc RTX 5070)</option>
-            <option value="local_cpu">Local CPU / ONNX Only</option>
+            <option value="auto" selected>Auto — RTX 5070 + Edge NPU (Recommended)</option>
+            <option value="prefer_edge">Prefer Edge — Beelink SER9 NPU (auto failover)</option>
+            <option value="local_gpu">Local GPU Only — cyberpowerpc RTX 5070</option>
+            <option value="local_cpu">Local CPU Only — Desktop CPU fallback</option>
           </select>
+          <div class="control-hint" id="hint-routing">Automatically pairs your RTX 5070 desktop with Beelink SER9, with instant backup if offline.</div>
         </div>
 
+        <!-- Depth Relief Scale -->
         <div class="control-group">
           <div class="slider-header">
-            <label class="control-label" for="depth-scale">Depth Relief Scale</label>
-            <span class="slider-val" id="depth-scale-val">1.50</span>
+            <div class="control-label-row">
+              <label class="control-label" for="depth-scale">Depth Relief Scale</label>
+              <button type="button" class="help-btn" data-help="depth_scale" aria-label="Explain Depth Relief Scale" title="What does Depth Relief Scale change?">?</button>
+            </div>
+            <div class="slider-val-group">
+              <span class="slider-zone-tag" id="depth-zone-tag">Natural</span>
+              <span class="slider-val" id="depth-scale-val">1.00</span>
+            </div>
           </div>
-          <input id="depth-scale" type="range" min="0.3" max="3.5" step="0.05" value="1.5" />
+          <input id="depth-scale" type="range" min="0.3" max="3.5" step="0.05" value="1.0" />
+          <div class="slider-ticks" aria-hidden="true">
+            <span>Subtle (Faces)</span>
+            <span>Balanced</span>
+            <span>Dramatic 3D</span>
+          </div>
+          <div class="control-hint" id="hint-depth-scale">Controls how strongly the 3D scene pops forward vs stays naturally contoured.</div>
         </div>
 
+        <!-- Discontinuity Culling / Edge Separation -->
         <div class="control-group">
           <div class="slider-header">
-            <label class="control-label" for="disc-threshold">Discontinuity Culling Threshold</label>
-            <span class="slider-val" id="disc-threshold-val">0.08</span>
+            <div class="control-label-row">
+              <label class="control-label" for="disc-threshold">Edge Separation (Culling)</label>
+              <button type="button" class="help-btn" data-help="discontinuity" aria-label="Explain Edge Separation and Discontinuity Culling" title="How does Edge Separation prevent stretching or holes?">?</button>
+            </div>
+            <div class="slider-val-group">
+              <span class="slider-zone-tag" id="disc-zone-tag">Balanced</span>
+              <span class="slider-val" id="disc-threshold-val">0.080</span>
+            </div>
           </div>
           <input id="disc-threshold" type="range" min="0.01" max="0.25" step="0.005" value="0.08" />
+          <div class="slider-ticks" aria-hidden="true">
+            <span>Split Edges</span>
+            <span>Balanced</span>
+            <span>Solid / No Holes</span>
+          </div>
+          <div class="control-hint" id="hint-disc-threshold">Lower cuts sharp foreground/background cliffs; higher keeps one smooth, hole-free surface.</div>
         </div>
 
+        <!-- Toggles -->
         <div class="toggle-list">
-          <label class="toggle-row">
-            <span>
-              <strong>Foreground Isolation</strong>
-              <small>Alpha matte segmentation (parallel on edge)</small>
-            </span>
-            <input type="checkbox" id="toggle-foreground" />
-            <span class="toggle-switch"></span>
-          </label>
+          <div class="toggle-item">
+            <div class="toggle-info">
+              <div class="toggle-title-row">
+                <label class="toggle-title-label" for="toggle-foreground"><strong>Foreground Isolation</strong></label>
+                <button type="button" class="help-btn" data-help="foreground" aria-label="Explain Foreground Isolation" title="When should I turn on Foreground Isolation?">?</button>
+              </div>
+              <small>Cuts out the background to create a standalone 3D subject</small>
+            </div>
+            <label class="toggle-switch-wrap" aria-label="Toggle Foreground Isolation">
+              <input type="checkbox" id="toggle-foreground" />
+              <span class="toggle-switch"></span>
+            </label>
+          </div>
 
-          <label class="toggle-row">
-            <span>
-              <strong>Ternary 5-Trit/Byte Codec</strong>
-              <small>BitNet b1.58-style quantized depth stats</small>
-            </span>
-            <input type="checkbox" id="toggle-ternary" checked />
-            <span class="toggle-switch"></span>
-          </label>
+          <div class="toggle-item">
+            <div class="toggle-info">
+              <div class="toggle-title-row">
+                <label class="toggle-title-label" for="toggle-ternary"><strong>Ternary 5-Trit/Byte Codec</strong></label>
+                <button type="button" class="help-btn" data-help="ternary_codec" aria-label="Explain Ternary 5-Trit/Byte Codec" title="What does the Ternary Codec do?">?</button>
+              </div>
+              <small>Shrinks 3D depth data ~20&times; for fast Wi-Fi / Quest 3 streaming</small>
+            </div>
+            <label class="toggle-switch-wrap" aria-label="Toggle Ternary 5-Trit/Byte Codec">
+              <input type="checkbox" id="toggle-ternary" checked />
+              <span class="toggle-switch"></span>
+            </label>
+          </div>
 
-          <label class="toggle-row">
-            <span>
-              <strong>Ternary SECDED ECC</strong>
-              <small>Single-trit correction + double-trit detection</small>
-            </span>
-            <input type="checkbox" id="toggle-ecc" />
-            <span class="toggle-switch"></span>
-          </label>
+          <div class="toggle-item">
+            <div class="toggle-info">
+              <div class="toggle-title-row">
+                <label class="toggle-title-label" for="toggle-ecc"><strong>Ternary SECDED ECC</strong></label>
+                <button type="button" class="help-btn" data-help="ternary_ecc" aria-label="Explain Ternary SECDED ECC" title="What does Ternary SECDED ECC do?">?</button>
+              </div>
+              <small>Self-healing error protection for wireless or remote transfers</small>
+            </div>
+            <label class="toggle-switch-wrap" aria-label="Toggle Ternary SECDED ECC">
+              <input type="checkbox" id="toggle-ecc" />
+              <span class="toggle-switch"></span>
+            </label>
+          </div>
         </div>
 
         <button id="btn-reconstruct" class="btn btn-primary btn-full" type="button">
@@ -281,17 +390,68 @@
         <!-- Tabs & Export Actions -->
         <div class="stage-toolbar">
           <nav class="tabs" role="tablist">
-            <button type="button" class="tab-btn active" data-tab="viewport">3D Mesh Viewport</button>
-            <button type="button" class="tab-btn" data-tab="depth">Depth Map</button>
-            <button type="button" class="tab-btn" data-tab="normal">PBR Normal Map</button>
-            <button type="button" class="tab-btn" data-tab="ternary">Ternary Mask (-1/0/+1)</button>
-            <button type="button" class="tab-btn" data-tab="telemetry">Pipeline &amp; Ternary Stats</button>
+            <button
+              type="button"
+              class="tab-btn active"
+              data-tab="viewport"
+              title="Interactive 3D preview — drag to orbit, right-drag to pan, scroll to zoom"
+            >3D Mesh Viewport</button>
+            <button
+              type="button"
+              class="tab-btn"
+              data-tab="depth"
+              title="Distance heat-map — brighter/warmer colors are closer to the camera, darker/cooler colors are farther away"
+            >Depth Map</button>
+            <button
+              type="button"
+              class="tab-btn"
+              data-tab="normal"
+              title="Surface-angle lighting map — tells Unity, Blender, and Three.js how light reflects off fine 3D curves"
+            >PBR Normal Map</button>
+            <button
+              type="button"
+              class="tab-btn"
+              data-tab="ternary"
+              title="Shows where the Balanced Ternary (-1, 0, +1) engine keeps smooth surfaces vs splits sharp foreground/background cliffs"
+            >Ternary Mask (-1/0/+1)</button>
+            <button
+              type="button"
+              class="tab-btn"
+              data-tab="telemetry"
+              title="Stage-by-stage timing across RTX GPU &amp; Edge NPU, 5-trit compression ratios, and live Ternary Core benchmarks"
+            >Pipeline &amp; Ternary Stats</button>
           </nav>
 
           <div class="export-bar" id="export-bar">
-            <a id="dl-glb" class="btn btn-sm btn-accent disabled" href="#" download>GLB</a>
-            <a id="dl-obj" class="btn btn-sm btn-secondary disabled" href="#" download>OBJ</a>
-            <a id="dl-ply" class="btn btn-sm btn-secondary disabled" href="#" download>PLY</a>
+            <span class="export-label">Export:</span>
+            <a
+              id="dl-glb"
+              class="btn btn-sm btn-accent disabled"
+              href="#"
+              download
+              title="GLB (glTF 2.0) — All-in-one 3D mesh with textures &amp; PBR materials. Best for Unity, Meta Quest 3, VR/AR, and Web."
+            >GLB</a>
+            <a
+              id="dl-obj"
+              class="btn btn-sm btn-secondary disabled"
+              href="#"
+              download
+              title="OBJ (Wavefront) — Universal 3D modeling geometry. Best for Blender, Maya, Cinema 4D, and ZBrush."
+            >OBJ</a>
+            <a
+              id="dl-ply"
+              class="btn btn-sm btn-secondary disabled"
+              href="#"
+              download
+              title="PLY (Polygon / Point Cloud) — Vertex-colored 3D file. Best for MeshLab, CloudCompare, and 3D scanning workflows."
+            >PLY</a>
+            <button
+              type="button"
+              class="help-btn help-btn-sm"
+              data-help="exports"
+              aria-label="Explain 3D export formats and viewport tabs"
+              title="Which 3D file format (GLB, OBJ, PLY) should I download?"
+            >?</button>
           </div>
         </div>
 
@@ -306,16 +466,16 @@
             </div>
 
             <div class="viewport-controls">
-              <button type="button" class="vp-btn active" id="vp-rotate" title="Toggle auto-rotate">Auto-Rotate</button>
-              <button type="button" class="vp-btn" id="vp-wireframe" title="Toggle wireframe overlay">Wireframe</button>
-              <button type="button" class="vp-btn" id="vp-lighting" title="Cycle studio lighting">Lighting: Studio</button>
-              <button type="button" class="vp-btn" id="vp-reset" title="Reset orbit camera">Reset Camera</button>
+              <button type="button" class="vp-btn active" id="vp-rotate" title="Gently spin the 3D model automatically (turn off to inspect a fixed angle)">Auto-Rotate</button>
+              <button type="button" class="vp-btn" id="vp-wireframe" title="Show the underlying 3D triangle grid so you can inspect mesh smoothness">Wireframe</button>
+              <button type="button" class="vp-btn" id="vp-lighting" title="Cycle between Studio, Ternary Neon, and Daylight 3D lighting rigs">Lighting: Studio</button>
+              <button type="button" class="vp-btn" id="vp-reset" title="Snap the 3D camera back to the default front view">Reset Camera</button>
             </div>
 
             <div id="viewport-empty" class="viewport-empty">
               <div class="empty-cube-icon">&#9651;</div>
               <h3>Interactive PBR 3D Viewport</h3>
-              <p>Click any built-in sample scene on the left or upload a 2D image to synthesize a live glTF 2.0 PBR 3D mesh.</p>
+              <p>Pick a Quick Preset, then click a sample scene or drop any 2D photo on the left to build a live 3D model.</p>
               <p class="empty-controls-hint">Left-drag: Orbit &bull; Right-drag: Pan &bull; Scroll: Zoom</p>
             </div>
           </div>
@@ -323,14 +483,17 @@
 
         <!-- Tab 2: Depth Map -->
         <div class="tab-pane" id="pane-depth">
+          <div class="pane-explainer">
+            <strong>What you're seeing:</strong> The AI's distance map of your photo &mdash; bright warm colors sit closest to the camera, while dark cool colors sit farthest away.
+          </div>
           <div class="image-compare-grid">
             <figure class="inspect-frame">
-              <figcaption>Source Albedo RGB</figcaption>
+              <figcaption>Source Albedo RGB (Original 2D Photo)</figcaption>
               <img id="img-albedo" alt="Source RGB albedo" />
               <div class="img-placeholder" id="ph-albedo">Run reconstruction to inspect</div>
             </figure>
             <figure class="inspect-frame">
-              <figcaption>Monocular Depth Map (Turbo Colormap)</figcaption>
+              <figcaption>AI Depth Map (Near = Bright/Warm, Far = Dark/Cool)</figcaption>
               <img id="img-depth" alt="Generated depth map" />
               <div class="img-placeholder" id="ph-depth">Run reconstruction to inspect</div>
             </figure>
@@ -339,6 +502,9 @@
 
         <!-- Tab 3: PBR Normal Map -->
         <div class="tab-pane" id="pane-normal">
+          <div class="pane-explainer">
+            <strong>What you're seeing:</strong> A surface-angle map used by 3D engines (Unity, Quest 3, Blender) so virtual lights catch fine facial contours and textures realistically.
+          </div>
           <div class="single-inspect">
             <figure class="inspect-frame">
               <figcaption>Analytical Tangent-Space PBR Normal Map</figcaption>
@@ -350,10 +516,13 @@
 
         <!-- Tab 4: Ternary Discontinuity Mask -->
         <div class="tab-pane" id="pane-ternary">
+          <div class="pane-explainer">
+            <strong>What you're seeing:</strong> How the Balanced Ternary (-1, 0, +1) classifier separates foreground silhouettes from distant backgrounds while keeping smooth areas solid.
+          </div>
           <div class="ternary-legend">
-            <span class="legend-item"><i class="swatch sw-neg"></i><strong>-1 (T)</strong> Occlusion / Background Drop</span>
-            <span class="legend-item"><i class="swatch sw-zero"></i><strong>0</strong> Smooth Continuous Surface (Fused Triangles)</span>
-            <span class="legend-item"><i class="swatch sw-pos"></i><strong>+1</strong> Foreground Silhouette Ridge (Culled Cliff)</span>
+            <span class="legend-item"><i class="swatch sw-neg"></i><strong>-1 (T)</strong> Background Drop (Far side of depth cliff)</span>
+            <span class="legend-item"><i class="swatch sw-zero"></i><strong>0</strong> Smooth Continuous Surface (Solid triangles, no holes)</span>
+            <span class="legend-item"><i class="swatch sw-pos"></i><strong>+1</strong> Foreground Edge Ridge (Separated silhouette)</span>
           </div>
           <div class="single-inspect">
             <figure class="inspect-frame">
@@ -366,6 +535,9 @@
 
         <!-- Tab 5: Pipeline Telemetry & Ternary Core Stats -->
         <div class="tab-pane" id="pane-telemetry">
+          <div class="pane-explainer">
+            <strong>What you're seeing:</strong> Live performance timings across your RTX 5070 desktop &amp; Beelink SER9 edge node, 5-trit/byte compression stats, and Ternary Core benchmarks.
+          </div>
           <div class="telemetry-grid">
             <div class="tele-card">
               <h3>Pipeline Execution Breakdown</h3>
@@ -393,6 +565,51 @@
     </section>
   </main>
 
+  <!-- Floating Contextual Help Popover (managed by settings-guide.js) -->
+  <div id="help-popover" class="help-popover glass" role="dialog" aria-modal="false" aria-labelledby="help-popover-title" hidden>
+    <div class="help-popover-head">
+      <div class="help-popover-title-wrap">
+        <span class="help-popover-badge" id="help-popover-badge">Setting</span>
+        <h3 id="help-popover-title">Setting Help</h3>
+      </div>
+      <button type="button" class="icon-close-btn" id="help-popover-close" aria-label="Close help">&times;</button>
+    </div>
+    <p class="help-popover-summary" id="help-popover-summary"></p>
+    <div class="help-popover-section-label">When to use it</div>
+    <ul class="help-popover-cases" id="help-popover-cases"></ul>
+    <div class="help-popover-tip" id="help-popover-tip"></div>
+    <div class="help-popover-foot">
+      <button type="button" class="help-popover-more" id="help-popover-more">Open full Settings Guide &rarr;</button>
+    </div>
+  </div>
+
+  <!-- Slide-Over Settings Guide Drawer (managed by settings-guide.js) -->
+  <div id="guide-backdrop" class="guide-backdrop" hidden></div>
+  <aside id="guide-drawer" class="guide-drawer glass" role="dialog" aria-modal="true" aria-labelledby="guide-drawer-title" hidden>
+    <div class="guide-drawer-header">
+      <div>
+        <div class="guide-drawer-eyebrow">Plain-English Studio Reference</div>
+        <h2 id="guide-drawer-title">Settings &amp; Workflow Guide</h2>
+      </div>
+      <button type="button" class="icon-close-btn" id="guide-drawer-close" aria-label="Close Settings Guide">&times;</button>
+    </div>
+
+    <div class="guide-search-bar">
+      <input
+        type="search"
+        id="guide-search"
+        class="guide-search-input"
+        placeholder="Filter settings (e.g. portrait, Quest 3, holes, GLB, NPU)..."
+        autocomplete="off"
+      />
+    </div>
+
+    <div class="guide-drawer-body" id="guide-drawer-body">
+      <!-- Populated dynamically from settings-guide.js single source of truth -->
+    </div>
+  </aside>
+
   <script type="module" src="/static/app.js"></script>
+  <script type="module" src="/static/settings-guide.js"></script>
 </body>
 </html>

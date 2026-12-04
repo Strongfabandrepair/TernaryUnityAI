@@ -22,15 +22,23 @@ Then open **`http://localhost:8080`** (or `http://cyberpowerpc:8080` from any ma
   * **`microdesktop` (Edge NPU)**: Active ONNX Execution Provider (`VitisAI` / `DirectML` / `CPU`), CPU %, and 16 GB RAM meter.
 * **Input Scene & One-Click Built-In Samples**:
   * Drag-and-drop any local `PNG`, `JPG`, or `WebP` image—or click one of the three bundled 1024×768 showcase scenes (`studio_sculpture`, `cyber_archway`, `mountain_vista`) to reconstruct immediately with zero prep.
+* **Plain-English UX, Quick Presets & Settings Guide**:
+  * **Quick Use-Case Presets**: One-click cards automatically configure Quality, Depth Relief, Edge Separation, and Foreground Cutout for your photo type:
+    * **Natural Portrait**: `high` (512-grid), `depth_scale=1.0`, `discontinuity_threshold=0.08`, full seamless 2-layer scene.
+    * **Room / Landscape**: `balanced` (384-grid), `depth_scale=1.25`, `discontinuity_threshold=0.14`, smooth walls and deep perspective.
+    * **Isolated 3D Prop**: `balanced` (384-grid), `depth_scale=1.05`, `discontinuity_threshold=0.06`, `isolate_foreground=true` for standalone VR/Unity cutouts.
+    * **Quick Draft**: `fast` (256-grid), `depth_scale=1.0`, `discontinuity_threshold=0.10` for rapid framing previews.
+  * **Per-Setting `?` Info Popovers & Live Zone Pills**: Click any `?` badge next to a control, viewport tab, or export format for plain-English explanations and real-world guidance; sliders display live zone badges (e.g., `Natural 1.00`, `Balanced 0.080`).
+  * **Searchable Settings & Workflow Guide Drawer**: Click **Settings Guide** in the top header (or **Guide** above the controls) to search every setting, hardware routing mode, and export format (e.g., `"Quest 3"`, `"holes"`, `"portrait"`) and apply presets directly from the drawer.
 * **Reconstruction Controls**:
-  * **Quality Tier**: `Fast` | `Balanced` | `High`
+  * **Quality Tier**: `Fast` (`256`-grid) | `Balanced` (`384`-grid) | `High` (`512`-grid)
   * **Distributed Routing Policy**: `auto` | `prefer_edge` | `local_gpu` | `local_cpu`
-  * **Depth Relief Scale** (`0.3`–`3.5`, default `1.50`): Scales Z-axis relief in camera space.
-  * **Discontinuity Culling Threshold** (`0.01`–`0.25`, default `0.08`): Sensitivity of the `{-1, 0, +1}` balanced-ternary cliff culler. Lower values cut more aggressively around silhouettes; higher values keep more triangles fused.
-  * **Foreground Isolation**: Enables BiRefNet / saliency alpha matting (executes in parallel on `microdesktop` under `auto` + `high`/`balanced`).
+  * **Depth Relief Scale** (`0.3`–`3.5`, default `1.00`): Calibrated Z-axis relief in inverse-depth (`1/Z`) camera space (`1.00` produces natural proportions for portraits and rooms).
+  * **Edge Separation / Discontinuity Culling Threshold** (`0.01`–`0.25`, default `0.08`): Sensitivity of the `{-1, 0, +1}` balanced-ternary cliff classifier. Lower values slice silhouettes more aggressively; higher values keep surfaces fused.
+  * **Foreground Isolation**: Enables `RMBG-1.4` / `BiRefNet` / saliency alpha matting to remove the background completely (executes in parallel on `microdesktop` under `auto` + `high`/`balanced`).
   * **Ternary 5-Trit/Byte Codec** & **Ternary SECDED ECC**: Computes live BitNet b1.58-style quantized depth transport compression ratio, PSNR (dB), and optional GF(3) error correction.
 * **5 Interactive Inspection Tabs & One-Click Exports**:
-  1. **3D Mesh Viewport**: Interactive Three.js PBR `.glb` viewer (Left-drag Orbit, Right-drag Pan, Scroll Zoom, Auto-Rotate, Wireframe overlay, Studio Lighting cycle, Camera Reset, live vertex/face/culled counts).
+  1. **3D Mesh Viewport**: Interactive Three.js PBR `.glb` viewer framed on the exact optical axis (`camera_z` / `fov_deg`) with neutral **Studio** lighting (`NeutralToneMapping`) by default—cycle `Studio → Ternary Neon → Daylight`, Left-drag Orbit, Right-drag Pan, Scroll Zoom, Auto-Rotate, Wireframe overlay, Camera Reset, and live vertex/face/culled counts.
   2. **Depth Map**: Side-by-side Source Albedo RGB vs. Inferno depth colormap.
   3. **PBR Normal Map**: Analytical tangent-space normal map preview.
   4. **Ternary Mask (`-1 / 0 / +1`)**: Color-coded discontinuity map—Coral (`-1` background drop), Dark Slate (`0` smooth surface), Cyan (`+1` foreground silhouette ridge).
@@ -70,15 +78,15 @@ Flags:
 ternary-ai reconstruct examples/sample_scenes/studio_sculpture.png `
   --quality balanced `
   --routing auto `
-  --depth-scale 1.5 `
+  --depth-scale 1.0 `
   --discontinuity-threshold 0.08 `
   --isolate-foreground `
   --ecc
 ```
 Flags:
-* `--quality {fast,balanced,high}` (default `balanced`)
+* `--quality {fast,balanced,high}` (default `balanced`; maps to `256` / `384` / `512` mesh grids)
 * `--routing {auto,prefer_edge,local_gpu,local_cpu}` (default `auto`)
-* `--depth-scale <float>` (default `1.5`)
+* `--depth-scale <float>` (CLI flag default `1.5`; use `1.0` to match the calibrated REST API & Web Studio default)
 * `--discontinuity-threshold <float>` (default `0.08`)
 * `--isolate-foreground` — Enable foreground alpha matting.
 * `--no-ternary` — Disable balanced-ternary 5-trit codec metrics.
@@ -126,6 +134,9 @@ Registered model keys (`ternary_ai/ai/models.py`):
 | `depth-v2-base-hf` | `depth-anything/Depth-Anything-V2-Base-hf` | PyTorch | ~390 MB | CC-BY-NC-4.0 | `balanced` tier on RTX 5070 |
 | `depth-v2-large-hf` | `depth-anything/Depth-Anything-V2-Large-hf` | PyTorch | ~1.34 GB | CC-BY-NC-4.0 | `high` studio tier on RTX 5070 (BF16/FP16) |
 | `birefnet-onnx` | `onnx-community/BiRefNet-ONNX` (`model_fp16.onnx`) | ONNX | ~490 MB | MIT | Neural foreground segmentation |
+| `rmbg-1.4-hf` | `briaai/RMBG-1.4` | PyTorch | ~176 MB | `bria-rmbg-1.4` (non-commercial) | Optional RTX CUDA subject matting for razor-sharp Two-Layer LDM silhouettes (graceful fallback if absent) |
+
+> **Optional Local Big-LaMa Background Inpainter**: If a TorchScript Big-LaMa checkpoint is cached at `models/big-lama/big-lama.pt` on a CUDA workstation, `MeshBuilder` automatically uses it (~100 ms on RTX 5070) to photorealistically inpaint occluded background geometry behind foreground subjects. On CPU-only machines or fresh installs without `big-lama.pt`, it falls back automatically to depth-layer-separated OpenCV inpainting with zero downloads required.
 
 ### `benchmark` — Balanced Ternary Core Benchmark
 ```powershell

@@ -101,11 +101,11 @@ Reconstructs an uploaded 2D image (`multipart/form-data`) into 3D PBR meshes (`.
 | `file` | binary *(required)* | — | PNG, JPG, WebP | Input 2D image |
 | `quality` | string | `"balanced"` | `fast`, `balanced`, `high` | Depth model tier |
 | `routing_policy` | string | `"auto"` | `auto`, `prefer_edge`, `local_gpu`, `local_cpu` | Distributed node routing |
-| `depth_scale` | float | `1.5` | `0.2` – `5.0` | Z-axis relief multiplier |
+| `depth_scale` | float | `1.0` | `0.2` – `5.0` | Calibrated inverse-depth (`1/Z`) Z-axis relief multiplier |
 | `fov_deg` | float | `55.0` | `20.0` – `120.0` | Camera vertical field-of-view (degrees) |
-| `max_grid` | int | `256` | `64` – `512` | Max mesh grid dimension |
+| `max_grid` | int | `384` | `64` – `512` | Max mesh grid dimension; when left at `384`, adapts automatically by quality (`fast=256`, `balanced=384`, `high=512`) |
 | `discontinuity_threshold` | float | `0.08` | `0.005` – `0.5` | Balanced-ternary cliff culling threshold |
-| `smooth_iters` | int | `2` | `0` – `10` | Vectorized Laplacian smoothing iterations |
+| `smooth_iters` | int | `2` | `0` – `10` | Selective Taubin / surface smoothing iterations |
 | `isolate_foreground` | bool | `false` | `true` / `false` | Run foreground alpha matting (parallel on edge when healthy) |
 | `ternary_compress` | bool | `true` | `true` / `false` | Enable 5-trit/byte ternary depth codec & telemetry |
 | `ternary_ecc` | bool | `false` | `true` / `false` | Enable GF(3) SECDED single-trit correction + double-trit detection |
@@ -167,12 +167,14 @@ curl -X POST http://localhost:8080/api/v1/reconstruct \
       "node_id": "cyberpowerpc",
       "backend": "MeshBuilder-PBR",
       "duration_ms": 495.8,
-      "detail": "grid=256, formats=glb,obj,ply"
+      "detail": "grid=512, formats=glb,obj,ply"
     }
   ],
-  "vertex_count": 11283,
-  "face_count": 21220,
-  "culled_faces": 33406,
+  "vertex_count": 141546,
+  "face_count": 280692,
+  "culled_faces": 3267,
+  "camera_z": 1.62,
+  "fov_deg": 55.0,
   "depth_backend": "pytorch-cuda",
   "depth_model": "depth-v2-large-hf",
   "segmentation_backend": "edge:depth-saliency-fallback",
@@ -210,7 +212,7 @@ curl -X POST http://localhost:8080/api/v1/reconstruct \
 ```
 
 #### `POST /api/v1/batch`
-Work-stealing concurrent reconstruction across multiple uploaded images (`files` multipart field, repeatable). Accepts `quality` (default `"fast"`), `routing_policy`, `depth_scale`, `discontinuity_threshold`, `isolate_foreground`, `ternary_compress`, and `ternary_ecc`. Returns a `BatchResult` containing `batch_id`, `total_items`, `succeeded`, `failed`, `total_ms`, `nodes_used`, `node_item_counts`, and `jobs`.
+Work-stealing concurrent reconstruction across multiple uploaded images (`files` multipart field, repeatable). Accepts `quality` (default `"fast"`), `routing_policy`, `depth_scale` (default `1.0`), `discontinuity_threshold` (default `0.08`), `isolate_foreground`, `ternary_compress`, and `ternary_ecc`. Returns a `BatchResult` containing `batch_id`, `total_items`, `succeeded`, `failed`, `total_ms`, `nodes_used`, `node_item_counts`, and `jobs`.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/batch \
@@ -297,7 +299,7 @@ Runs foreground alpha matting (`birefnet-onnx` if cached, else `depth-saliency-f
 | `{"command": "ping"}` | `{"event": "pong", "version": "2.0.0"}` |
 | `{"command": "status"}` *(or `"nodes"`)* | `{"event": "cluster_snapshot", "cluster": <ClusterSnapshot>}` |
 | `{"command": "probe"}` | Forces remote probe and returns `cluster_snapshot` |
-| `{"command": "reconstruct_sample", "sample": "studio_sculpture", "quality": "balanced", "routing_policy": "auto", "depth_scale": 1.5, "isolate_foreground": false, "ternary_compress": true}` | `{"event": "reconstruct_result", "result": <ReconstructResponse>}` |
+| `{"command": "reconstruct_sample", "sample": "studio_sculpture", "quality": "balanced", "routing_policy": "auto", "depth_scale": 1.0, "isolate_foreground": false, "ternary_compress": true}` | `{"event": "reconstruct_result", "result": <ReconstructResponse>}` |
 | `{"command": "reconstruct", "image_b64": "<base64>", "source_name": "quest_cam.png", "quality": "fast", "routing_policy": "auto"}` | `{"event": "reconstruct_result", "result": <ReconstructResponse>}` |
 
 ---
@@ -319,7 +321,7 @@ Enable with `ternary-ai serve --enable-zmq` (or `enable_zmq: true` in `config/cl
   "image_b64": "<base64-png>",
   "quality": "balanced",
   "routing_policy": "auto",
-  "depth_scale": 1.5,
+  "depth_scale": 1.0,
   "discontinuity_threshold": 0.08,
   "isolate_foreground": false,
   "ternary_compress": true,

@@ -68,9 +68,9 @@ class ReconstructRequest(BaseModel):
 
     quality: Literal["fast", "balanced", "high"] = "balanced"
     routing_policy: Literal["auto", "prefer_edge", "local_gpu", "local_cpu"] = "auto"
-    depth_scale: float = Field(default=1.5, ge=0.2, le=5.0)
+    depth_scale: float = Field(default=1.0, ge=0.2, le=5.0)
     fov_deg: float = Field(default=55.0, ge=20.0, le=120.0)
-    max_grid: int = Field(default=256, ge=64, le=512)
+    max_grid: int = Field(default=384, ge=64, le=512)
     discontinuity_threshold: float = Field(default=0.08, ge=0.005, le=0.5)
     smooth_iters: int = Field(default=2, ge=0, le=10)
     isolate_foreground: bool = False
@@ -127,6 +127,8 @@ class ReconstructResponse(BaseModel):
     vertex_count: int = 0
     face_count: int = 0
     culled_faces: int = 0
+    camera_z: float | None = None
+    fov_deg: float = 55.0
     depth_backend: str = ""
     depth_model: str = ""
     segmentation_backend: str | None = None

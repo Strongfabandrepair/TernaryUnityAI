@@ -8,7 +8,7 @@
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX%20Runtime-VitisAI%20%7C%20DirectML-005CED?style=for-the-badge&logo=onnx&logoColor=white" alt="ONNX Runtime" /></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-Web%20Studio%20%26%20WS-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
   <a href="UnityProject/README.md"><img src="https://img.shields.io/badge/Unity%20URP-2022.3%20LTS%20%7C%20Unity%206%20%7C%20Quest%203-000000?style=for-the-badge&logo=unity&logoColor=white" alt="Unity URP Quest 3" /></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/Tests-66%2F66%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 66/66 Passed" /></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/Tests-67%2F67%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 67/67 Passed" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22D3EE?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -24,20 +24,20 @@
 
 Most monocular 2D-to-3D scripts produce torn "rubber-sheet" geometry, lock you into a single heavyweight GPU, and leave you writing brittle glue code to get meshes into Unity or VR. **TernaryUnityAI v2.0 solves all three out of the box:**
 
-* **Zero Rubber-Sheet Artifacts via Balanced Ternary (`{-1, 0, +1}`) Geometry Culling**: Every depth pixel is classified into `-1` (background/occluded drop), `0` (smooth continuous surface → fuse triangles), or `+1` (foreground silhouette ridge → cut cliff edge), stripping stretched background triangles before exporting clean glTF 2.0 PBR meshes with analytical Normal, AO, and Roughness maps.
+* **Seamless Two-Layer Layered Depth Mesh (`layered-depth-mesh`) + Balanced Ternary (`{-1, 0, +1}`) Cliff Classification**: Replaces torn single-layer heightfields with a watertight two-layer 3D reconstruction—true `1/Z` inverse-depth perspective unprojection, cached **`RMBG-1.4`** neural foreground matting + **`Big-LaMa`** CUDA background inpainting (with graceful CPU/OpenCV fallback on fresh installs), RANSAC planar background fitting, Screened Poisson harmonic dome inflation, 2D isotropic face smoothing, and native-resolution 2-primitive glTF 2.0 (`.glb`) export with denoised PBR Normal, AO, and Roughness maps.
 * **20× Smaller Depth Payloads with Real `TernaryCore` Codec + SECDED ECC**: Packs 5 balanced trits per byte ($3^5 = 243 \le 256$, 1.6 bits/trit, >31 dB PSNR) with optional GF(3) single-trit error correction and double-trit detection—backed by a full, unit-tested 30-opcode Balanced Ternary VM, ALU, and 729-word ECC memory engine.
 * **Works on One PC, Scales Automatically to Two**: Run standalone on a single workstation, or pair a primary **NVIDIA RTX 5070** workstation (`cyberpowerpc`) with a low-power **AMD Ryzen AI 9 HX 370** edge node (`microdesktop`, Beelink SER9) over LAN/Tailscale. A **3-state circuit breaker** (`HEALTHY → OPEN → HALF_OPEN`) delivers **zero failed jobs** even if your edge machine goes to sleep mid-batch.
-* **Instant Browser Studio + Native Unity / Meta Quest 3 Streaming**: Inspect interactive Three.js PBR meshes, depth colormaps, tangent-space normals, and `{-1, 0, +1}` ternary masks directly at `http://localhost:8080`—or stream `.glb` assets straight into Unity URP and Meta Quest 3 via `com.unity.cloud.gltfast` with VR-safe Holographic and Toon HLSL shaders and OpenXR Hand Tracking.
+* **Plain-English Web Studio + Native Unity / Meta Quest 3 Streaming**: Inspect interactive Three.js PBR meshes under neutral Studio lighting (`NeutralToneMapping`) with exact optical-axis camera alignment at `http://localhost:8080`—complete with **Quick Use-Case Presets** (*Natural Portrait*, *Room / Landscape*, *Isolated 3D Prop*, *Quick Draft*), per-setting `?` info popovers, and a searchable **Settings & Workflow Guide** drawer—or stream `.glb` assets straight into Unity URP and Meta Quest 3 via `com.unity.cloud.gltfast` with VR-safe Holographic and Toon HLSL shaders and OpenXR Hand Tracking.
 
 ---
 
 ## Live Studio & Pipeline Showcase
 
-> **Live Web Studio Dashboard (`/`):** Real capture showing `cyberpowerpc` (NVIDIA RTX 5070) + `microdesktop` (`DmlExecutionProvider`, `CIRCUIT: HEALTHY`) online over WebSocket telemetry alongside an interactive Three.js PBR `.glb` mesh of `studio_sculpture.png` (`810 ms`, `48,973` vertices, `95,311` faces, `2,099` cliff faces culled).
+> **Live Web Studio Dashboard (`/`):** Real capture showing `cyberpowerpc` (NVIDIA RTX 5070) + `microdesktop` (`DmlExecutionProvider`, `CIRCUIT: HEALTHY`) online over WebSocket telemetry alongside a seamless two-layer 384-grid PBR `.glb` mesh of `studio_sculpture.png` under neutral Studio lighting (`141,546` vertices, `280,692` faces, `3,267` cliff faces culled), **Quick Use-Case Presets**, and the **Settings Guide** header action.
 
 ![TernaryUnityAI v2 Live Web Studio](assets/screenshots/web-studio-live.png)
 
-> **Multi-Stage Reconstruction Pipeline Showcase:** Real end-to-end outputs across `studio_sculpture`, `cyber_archway`, and `mountain_vista` (**Original 2D → AI Depth Map → PBR Normal Map → Balanced Ternary `-1/0/+1` Discontinuity Mask**) with measured latencies, triangle culling, and 20× 5-trit/byte compression metrics.
+> **Multi-Stage Reconstruction Pipeline Showcase:** Real end-to-end 384-grid Two-Layer LDM outputs across `studio_sculpture`, `cyber_archway`, and `mountain_vista` (**Original 2D → AI Depth Map → Denoised PBR Normal Map → Balanced Ternary `-1/0/+1` Discontinuity Mask**) with RANSAC planar backdrops, Big-LaMa inpainting, native 2-primitive GLB export, and 20× 5-trit/byte compression metrics.
 
 ![TernaryUnityAI v2 Reconstruction Pipeline Showcase](assets/screenshots/pipeline-showcase.png)
 
@@ -47,11 +47,11 @@ Most monocular 2D-to-3D scripts produce torn "rubber-sheet" geometry, lock you i
 
 | Pillar | What You Get in v2.0 |
 | :--- | :--- |
-| **Neural Depth & Matting** | Depth Anything V2 Small/Base/Large (PyTorch CUDA 12.8 BF16/FP16 on RTX 5070 `sm_120`), ONNX FP16/FP32/INT8 (`VitisAI NPU → DirectML iGPU → CPU`), and BiRefNet / depth-saliency foreground isolation. |
+| **Neural Depth, Matting & Inpainting** | Depth Anything V2 Small/Base/Large (PyTorch CUDA 12.8 BF16/FP16 on RTX 5070 `sm_120`), ONNX FP16/FP32/INT8 (`VitisAI NPU → DirectML iGPU → CPU`), optional cached **`RMBG-1.4`** CUDA matting & **`Big-LaMa`** CUDA background inpainting, plus `BiRefNet ONNX` / zero-download depth-saliency & OpenCV fallbacks. |
 | **Balanced Ternary Core** | Complete `TernaryCore` (`Trit`, `Tryte`, `Word`, `TernaryALU`, 30-opcode `TernaryVM`, GF(3) SECDED `TernaryECCMemory`), BitNet b1.58-style 5-trit/byte depth codec (**~20× compression**), and `{-1, 0, +1}` discontinuity mask classifier. |
 | **Distributed Self-Healing Cluster** | Dual-endpoint LAN → Tailscale MagicDNS discovery, proxy-safe RPC (`trust_env=False`), 3-state circuit breaker failover, parallel `high`-tier execution (GPU depth + Edge matting simultaneously), and work-stealing batch fanout. |
-| **Edge-Aware PBR Mesh Builder** | Perspective unprojection, ternary cliff culling, vectorized Laplacian smoothing, analytical tangent-space Normal/AO/Roughness synthesis, and multi-format export (`.glb`, `.obj`+`.mtl`, `.ply`). |
-| **Interactive Web Studio (`/`)** | Dark-mode glassmorphic dashboard with live 2s WebSocket telemetry, Three.js PBR viewport (orbit/pan/zoom/wireframe/studio lighting), 3 built-in 1024×768 sample scenes, and live Ternary Benchmark runner. |
+| **Seamless Two-Layer LDM Builder** | True `1/Z` inverse-depth projection, quality-adaptive grids (`256`/`384`/`512`), RANSAC planar background fitting, Screened Poisson harmonic dome inflation, 2D isotropic face smoothing, native-resolution 2-primitive `.glb` export (plus `.obj`+`.mtl` and `.ply`), and denoised PBR Normal/AO/Roughness maps. |
+| **Plain-English Web Studio (`/`)** | Dark-mode glassmorphic dashboard with live 2s WebSocket telemetry, **Quick Use-Case Presets** (*Natural Portrait*, *Room / Landscape*, *Isolated 3D Prop*, *Quick Draft*), per-setting `?` info popovers, searchable **Settings Guide** drawer, neutral Studio PBR Three.js viewport with exact optical-axis camera framing, 3 built-in samples, and live Ternary Benchmark. |
 | **Unity URP & Meta Quest 3** | Unity 2022.3 LTS / Unity 6 client with async `glTFast` `.glb` streaming, Single-Pass Instanced VR `HolographicURP` & `ToonURP` HLSL shaders, OpenXR Hand Tracking (`QuestXRController`), VR-safe `DepthAnimator`, and zero-GC `ClusterHudOverlay`. |
 
 ---
@@ -70,20 +70,31 @@ Read the full deep dive in **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 
 ## Verified Hardware & End-to-End Benchmarks
 
-All numbers below were measured live on **1024×768** scenes exporting **256-grid PBR `.glb` + `.obj` + `.ply`** assets across `cyberpowerpc` (Intel Core i9-14900F + NVIDIA RTX 5070 12 GB, PyTorch `2.11.0+cu128` `sm_120`) and `microdesktop` (Beelink SER9 AMD Ryzen AI 9 HX 370, `onnxruntime-directml`, port `8091`), with **66/66 pytest unit, integration, and E2E tests passing**:
+All numbers below were measured live on **1024×768** scenes across `cyberpowerpc` (Intel Core i9-14900F + NVIDIA RTX 5070 12 GB, PyTorch `2.11.0+cu128` `sm_120`) and `microdesktop` (Beelink SER9 AMD Ryzen AI 9 HX 370, `onnxruntime-directml`, port `8091`), with **67/67 pytest unit, integration, fresh-install fallback, and E2E tests passing**:
 
 | Workload / Stage | Execution Node & Provider | Warm Latency | Measured Output / Notes |
 | :--- | :--- | ---: | :--- |
 | **Depth (`fast` — Small)** | `cyberpowerpc` RTX 5070 (`sm_120`, BF16) | **11.45 ms** | Warm `11.24–11.65 ms` (512×512 CUDA matmul verified) |
 | **Depth (`balanced` — Base)** | `cyberpowerpc` RTX 5070 (`sm_120`, BF16) | **23.14 ms** | Warm `23.09–23.19 ms` |
 | **Edge Depth (`fast` — ONNX FP16)** | `microdesktop` Beelink SER9 (`DmlExecutionProvider`) | **68.40 ms** | Warm `67.30–71.65 ms`; `160 ms` full RTT incl. **20.00×** 5-trit wire transport (`30.59 dB` PSNR; `15.88×` w/ ECC) |
-| **Full E2E Pipeline (`local_gpu` Balanced)** | `cyberpowerpc` (RTX 5070 + i9-14900F) | **862–1,163 ms** | `studio_sculpture`: `48,973` verts / `95,311` faces / `2,099` culled; `cyber_archway`: `48,966` verts / `2,441` culled; `mountain_vista`: `49,152` verts |
-| **Full E2E Pipeline (`auto` Fast Edge Offload)** | `microdesktop` (DirectML) + `cyberpowerpc` (MeshBuilder) | **962.65 ms** | Edge depth `67.21 ms` + 5-trit transport (`19.9999×`, `30.59 dB`) + MeshBuilder `684.14 ms` (`48,915` verts / `3,054` culled) |
-| **Distributed Parallel (`auto` + Foreground)** | `cyberpowerpc` GPU Depth (`22.03 ms`) ‖ `microdesktop` Seg (`67.61 ms`) | **921.38 ms** | Concurrent GPU depth + Edge segmentation; `16,699` verts / `30,619` faces (`66,791` bg + cliff faces culled) |
-| **Work-Stealing Batch Fanout (3 Scenes)** | `cyberpowerpc` (1 scene) + `microdesktop` (2 scenes) | **2,039.11 ms** | **3/3 succeeded** (~`680 ms/scene` effective cluster throughput) |
+| **Seamless Two-Layer LDM (`balanced`, 384-grid)** | `cyberpowerpc` (RTX 5070 + i9-14900F) | **6.5–8.2 s** | Full 2-layer LDM + RANSAC planar fitting + Big-LaMa CUDA inpainting + native 2-primitive GLB/OBJ/PLY (`studio_sculpture`: `141,546` verts / `280,692` faces; `cyber_archway`: `141,163` verts / `279,713` faces; `mountain_vista`: `171,840` verts / `340,939` faces) |
+| **Fast Single-Layer E2E (`auto` Fast, 256-grid)** | `microdesktop` (DirectML) + `cyberpowerpc` (MeshBuilder) | **962.65 ms** | Edge depth `67.21 ms` + 5-trit transport (`19.9999×`, `30.59 dB`) + 256-grid MeshBuilder `684.14 ms` (`48,915` verts / `3,054` culled) |
+| **Distributed Parallel (`auto` + Foreground)** | `cyberpowerpc` GPU Depth (`22.03 ms`) ‖ `microdesktop` Seg (`67.61 ms`) | **921.38 ms** | Concurrent GPU depth + Edge segmentation (`256`-grid isolated foreground cutout: `16,699` verts / `30,619` faces) |
+| **Work-Stealing Batch Fanout (3 Scenes)** | `cyberpowerpc` (1 scene) + `microdesktop` (2 scenes) | **2,039.11 ms** | **3/3 succeeded** (~`680 ms/scene` effective cluster throughput at `fast` 256-grid tier) |
 | **Circuit-Breaker Failover (`prefer_edge`)** | Simulated `microdesktop` outage → `cyberpowerpc` GPU | **0 failed jobs** | Automatic `HEALTHY → OPEN → HALF_OPEN` failover & recovery verified in `tests/test_e2e_smoke.py` |
 | **TernaryCore 5-Trit/Byte Depth Codec** | `cyberpowerpc` (`1024×768` depth: `3.15 MB → 157 KB`) | **24.0–26.1 ms** | **19.9999× compression** (`30.18–44.97 dB` PSNR); 256×256 bench: `2.25 ms`, `19.9988×`, `31.23 dB` |
 | **TernaryCore ALU / VM / SECDED ECC** | `cyberpowerpc` i9-14900F (`ternary-ai benchmark`) | **0.62 ms** (`fib(20)`) | **85,580 ALU ops/s**, **273,773 VM cycles/s** (`fib(20)=6765`), **100% single-trit GF(3) SECDED fix** (`0.047 ms`) |
+
+---
+
+## Known Limitations & Future Work
+
+TernaryUnityAI v2.0 delivers watertight, photorealistic two-layer 2.5D/3D meshes from a single image, but monocular single-view reconstruction has fundamental boundaries we plan to address in future releases:
+
+1. **Foreshortened Oblique Stretching**: When a subject is already turned away on one side in the source photograph, orbiting far toward that foreshortened side can still stretch pixels across the oblique cheek/eye region. Resolving this cleanly requires generative multi-view or 3DMM head-fitting texture synthesis.
+2. **Open-Back Relief Shell & Extreme `72°–90°` Profiles**: As a monocular 2.5D layered relief mesh, the subject remains an open-back front shell at `90°` and the outer ear rim can roll slightly backward near the silhouette boundary. Full 360° generative mesh synthesis is planned as a future optional stage.
+3. **Native AMD XDNA 2 VitisAI NPU Execution**: On `microdesktop` (Beelink SER9), the edge worker runs on the Radeon 890M iGPU via `DmlExecutionProvider` out of the box. `VitisAIExecutionProvider` is already wired first in the ONNX provider cascade for environments where the AMD Ryzen AI VitisAI wheel is installed, and native XDNA 2 quantization profiles will be expanded in future updates.
+4. **Full Two-Layer LDM Build Latency**: High-fidelity 384-grid Two-Layer LDM builds with Big-LaMa CUDA inpainting, Screened Poisson dome inflation, and RANSAC planar background fitting take `~6.5–8s` on CPU geometry stages; moving Poisson and RANSAC solves onto the GPU is planned to bring full LDM builds under `1s`.
 
 ---
 
@@ -178,4 +189,4 @@ TernaryUnityAI/
 ## License
 
 Licensed under the **MIT License** — see [`LICENSE`](LICENSE) for details.  
-*(Note: Pretrained model weights downloaded at runtime retain their upstream licenses—Apache-2.0 for Depth Anything V2 Small ONNX/HF, CC-BY-NC-4.0 for Depth Anything V2 Base/Large, MIT for BiRefNet ONNX.)*
+*(Note: Pretrained model weights downloaded at runtime retain their upstream licenses—Apache-2.0 for Depth Anything V2 Small ONNX/HF and optional Big-LaMa, CC-BY-NC-4.0 for Depth Anything V2 Base/Large, MIT for BiRefNet ONNX, and `bria-rmbg-1.4` non-commercial license for optional BRIA RMBG-1.4.)*
