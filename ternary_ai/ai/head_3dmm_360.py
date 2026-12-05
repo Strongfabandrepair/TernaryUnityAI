@@ -824,25 +824,59 @@ def _synthesize_360_back_texture(
             255.0,
         )
 
-        # 2. Rear Torso / Clothing: strictly clean interior garment seeds below anatomical nape!
+        # 2. Rear Torso / Full Body: preserve vertical garment & limb bands (shirt, shorts, legs!)
         if np.any(torso_s):
             safe_torso = safe_fg & torso_s
-            torso_seeds = safe_torso & (~is_skin) & (rows_b >= y_nape_b + max(6, bh // 36))
+            torso_ys = np.flatnonzero(np.any(torso_s, axis=1))
+            y_torso_bot = int(torso_ys[-1]) if torso_ys.size else (bh - 1)
+            torso_h_b = max(16, y_torso_bot - y_nape_b)
+            # In the upper torso (top 54% below nape), exclude front-visible skin (arms/hands/cleavage)
+            # so hands held in front of a shirt never paint peach skin across the back of the garment!
+            # Below the waist (bottom 46%), allow skin so bare legs/feet stay natural on the rear!
+            y_waist_b = y_nape_b + int(0.54 * torso_h_b)
+            upper_garment_seeds = safe_torso & (rows_b >= y_nape_b + max(4, bh // 48)) & (rows_b <= y_waist_b) & (~is_skin) & not_wall
+            lower_body_seeds = safe_torso & (rows_b > y_waist_b) & not_wall
+            if int(upper_garment_seeds.sum()) >= 32:
+                torso_seeds = upper_garment_seeds | lower_body_seeds
+            else:
+                torso_seeds = safe_torso & (rows_b >= y_nape_b + max(4, bh // 48)) & not_wall
             if int(torso_seeds.sum()) < 48:
-                torso_seeds = safe_torso & (~is_skin)
+                torso_seeds = safe_torso & not_wall
             if int(torso_seeds.sum()) < 24:
                 torso_seeds = torso_s
-            torso_med = np.median(rgb_s[torso_seeds], axis=0).astype(np.float32)
-            garment_dev = np.linalg.norm(rgb_s - torso_med[None, None, :], axis=2)
-            clean_torso_seeds = torso_seeds & (garment_dev < 38.0)
+
+            # Compute per-row clean interior median color (smoothed vertically) so full-body
+            # photos preserve shirt -> shorts -> legs bands instead of washing into one gray tone!
+            torso_global_med = np.median(rgb_s[torso_seeds], axis=0).astype(np.float32)
+            row_band_rgb = np.broadcast_to(torso_global_med[None, None, :], (bh, bw, 3)).copy()
+            row_valid = np.zeros(bh, dtype=bool)
+            row_cols = np.zeros((bh, 3), dtype=np.float32)
+            for r_i in range(max(0, y_nape_b), bh):
+                r_mask = torso_seeds[r_i]
+                if int(r_mask.sum()) >= 6:
+                    row_cols[r_i] = np.median(rgb_s[r_i, r_mask], axis=0)
+                    row_valid[r_i] = True
+            valid_rs = np.flatnonzero(row_valid)
+            if valid_rs.size >= 2:
+                all_rs = np.arange(bh, dtype=np.float32)
+                for ch in range(3):
+                    interp_c = np.interp(all_rs, valid_rs.astype(np.float32), row_cols[valid_rs, ch])
+                    # Smooth vertically to remove horizontal scanline banding while keeping garment edges
+                    interp_s = cv2.GaussianBlur(interp_c.astype(np.float32)[:, None], (1, 15), 0.0, sigmaY=3.2)[:, 0]
+                    row_band_rgb[:, :, ch] = interp_s[:, None]
+
+            # Reject extreme per-row outlier colors (e.g. bright turquoise phone screen / logo on chest!)
+            row_dev = np.linalg.norm(rgb_s - row_band_rgb, axis=2)
+            clean_torso_seeds = torso_seeds & (row_dev < 44.0)
             if int(clean_torso_seeds.sum()) < 32:
                 clean_torso_seeds = torso_seeds
+
             torso_back = solve_harmonic_field(rgb_s, clean_torso_seeds, torso_s, max_work=128)
-            torso_back = 0.50 * torso_back + 0.50 * torso_med[None, None, :]
-            grain = cv2.GaussianBlur(rng.normal(0.0, 2.2, size=(bh, bw)).astype(np.float32), (3, 3), 0.8)
+            torso_back = 0.68 * torso_back + 0.32 * row_band_rgb
+            grain = cv2.GaussianBlur(rng.normal(0.0, 2.0, size=(bh, bw)).astype(np.float32), (3, 3), 0.8)
             torso_back = np.clip(torso_back + grain[:, :, None], 0.0, 255.0)
 
-            # Crisp collar/nape transition (tight 2.5px feather right at y_nape_b -> zero hair bleed onto jacket!)
+            # Crisp collar/nape transition (tight 2.5px feather right at y_nape_b -> zero hair bleed onto garment!)
             head_alpha = cv2.GaussianBlur(head_s.astype(np.float32), (0, 0), sigmaX=2.2)[:, :, None]
             back_rgb = head_back * head_alpha + torso_back * (1.0 - head_alpha)
         else:
@@ -1002,23 +1036,38 @@ def build_closed_360_back_shell(
         is_open_bnd[(bk // n_fg).astype(np.int32)] = True
         is_open_bnd[(bk % n_fg).astype(np.int32)] = True
 
-    # 2. Solve harmonic rim mid-plane depth z_mid(r, c) from boundary Z values
+    # 2. Build cut-aware effective mask from active faces so internal cliff cuts & separate
+    #    components NEVER bleed Z-depth or dome thickness across discontinuities!
     used_rows = (fg_used // gw).astype(np.int32)
     used_cols = (fg_used % gw).astype(np.int32)
+
+    active_v_mask = np.zeros(n_fg, dtype=bool)
+    if len(faces_cur) > 0:
+        active_v_mask[faces_cur.reshape(-1)] = True
+
+    eff_fg_grid = np.zeros((gh, gw), dtype=bool)
+    eff_fg_grid[used_rows[active_v_mask], used_cols[active_v_mask]] = True
 
     z_front_grid = np.zeros((gh, gw), dtype=np.float32)
     z_front_grid[used_rows, used_cols] = fg_verts[:, 2]
     bnd_grid = np.zeros((gh, gw), dtype=bool)
     bnd_grid[used_rows[is_open_bnd], used_cols[is_open_bnd]] = True
 
-    z_mid_grid = solve_harmonic_field(z_front_grid, bnd_grid, fg_mask_grid, max_work=128)
-    # Gently smooth z_mid interior so narrow silhouette tips (e.g. pyramid horn) never spike
-    z_mid_smooth = _blur_fast(z_mid_grid, sigma=max(2.5, min(gh, gw) / 110.0))
-    z_mid_grid = np.where(bnd_grid, z_front_grid, z_mid_smooth).astype(np.float32)
+    # Interior-only mask (carves out ALL open boundary edges, including internal cliff cuts!)
+    interior_grid = eff_fg_grid & (~bnd_grid)
 
-    # 3. Compute C-infinity Dirichlet-everywhere back dome (vanishes smoothly on silhouette AND bottom hem!)
-    h_back = _solve_dirichlet_back_poisson(fg_mask_grid)
-    fg_vals = h_back[fg_mask_grid]
+    z_mid_grid = solve_harmonic_field(z_front_grid, bnd_grid, eff_fg_grid, max_work=128)
+    # Smooth z_mid strictly inside interior_grid without crossing open boundaries
+    w_int = interior_grid.astype(np.float32)
+    z_mid_smooth = _blur_fast(z_mid_grid * w_int, sigma=max(2.0, min(gh, gw) / 130.0)) / np.maximum(
+        _blur_fast(w_int, sigma=max(2.0, min(gh, gw) / 130.0)), 1e-5
+    )
+    z_mid_grid = np.where(interior_grid, z_mid_smooth, z_front_grid).astype(np.float32)
+
+    # 3. Compute C-infinity Dirichlet-everywhere back dome strictly inside interior_grid
+    #    (vanishes smoothly on silhouette, bottom hem, AND any internal cliff cut!)
+    h_back = _solve_dirichlet_back_poisson(interior_grid)
+    fg_vals = h_back[interior_grid]
     h_peak = float(np.percentile(fg_vals, 88.0)) if fg_vals.size >= 16 else 0.5
     u_h = np.clip(h_back / max(h_peak, 0.08), 0.0, 1.0)
 
@@ -1035,13 +1084,21 @@ def build_closed_360_back_shell(
         base_amp = float(np.clip(max(0.20 * x_span, 0.62 * z_front_span), 0.065, 0.22 * float(depth_scale)))
         amp_map = np.full((gh, gw), base_amp, dtype=np.float32)
 
-    back_thickness = _blur_fast(dome * amp_map, sigma=max(2.5, min(gh, gw) / 120.0))
-    back_thickness[bnd_grid] = 0.0
+    # Cap local back thickness proportional to local anatomical half-width (distance to open boundary)
+    # so narrow wrists, ankles, and chair rails stay sleek instead of ballooning or folding!
+    dist_px = cv2.distanceTransform(interior_grid.astype(np.uint8), cv2.DIST_L2, 5)
+    z_med_pos = float(np.median(np.maximum(-fg_verts[:, 2], 0.3))) if n_fg else 1.2
+    local_hw_world = (dist_px * z_med_pos) / max(focal, 1.0)
+    local_cap = np.clip(local_hw_world * 1.15, 0.008, base_amp * 1.35)
+    raw_thick = np.minimum(dome * amp_map, local_cap)
+
+    back_thickness = _blur_fast(raw_thick * w_int, sigma=max(2.0, min(gh, gw) / 140.0))
+    back_thickness[~interior_grid] = 0.0
 
     # Smooth monotonic separation behind both z_mid and z_front (zero discontinuous 1px step!)
     z_base_back = np.minimum(z_mid_grid, z_front_grid)
     z_back_grid = np.where(
-        fg_mask_grid & (~bnd_grid),
+        interior_grid,
         z_base_back - back_thickness - 0.002 * u_h,
         z_front_grid,
     ).astype(np.float32)

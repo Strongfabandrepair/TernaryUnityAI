@@ -671,7 +671,25 @@ class DistributedScheduler:
                             )
                         )
                         if req.isolate_foreground:
-                            alpha_mask = e_mask
+                            # Never accept a heuristic edge saliency fallback when local CUDA
+                            # neural matting (RMBG-1.4 / BiRefNet) is cached on cyberpowerpc!
+                            if "fallback" not in seg_backend.lower():
+                                alpha_mask = e_mask
+                            else:
+                                local_m, l_ms, l_back = await self._run_local_segment(
+                                    rgb, depth=depth
+                                )
+                                alpha_mask = local_m
+                                seg_backend = l_back
+                                stages.append(
+                                    StageExecution(
+                                        stage="subject_matting",
+                                        node_id=primary_id,
+                                        backend=l_back,
+                                        duration_ms=round(l_ms, 2),
+                                        detail="neural upgrade over edge fallback",
+                                    )
+                                )
                     elif req.isolate_foreground:
                         failover_triggered = True
                         failover_reason = (
@@ -757,9 +775,9 @@ class DistributedScheduler:
                 )
 
             # Optional neural RGB subject matte (cached RMBG-1.4 CUDA) for razor-sharp
-            # Two-Layer LDM silhouettes without clipping hair/temples (zero-download safe!)
+            # Two-Layer LDM / 360° silhouettes without clipping hair/temples (zero-download safe!)
             fg_subject_mask: np.ndarray | None = None
-            if alpha_mask is None and req.quality in ("balanced", "high"):
+            if alpha_mask is None and (req.quality in ("balanced", "high") or req.full_360):
                 try:
                     seg = await asyncio.to_thread(self._get_segmenter)
                     if hasattr(seg, "_try_load_rmbg_cuda") and await asyncio.to_thread(seg._try_load_rmbg_cuda):

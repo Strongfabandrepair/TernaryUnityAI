@@ -19,6 +19,8 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.0,
       discThreshold: 0.08,
       foreground: false,
+      obliqueSynthesis: true,
+      full360: false,
       ternary: true,
       ecc: false,
     },
@@ -35,6 +37,8 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.25,
       discThreshold: 0.14,
       foreground: false,
+      obliqueSynthesis: true,
+      full360: false,
       ternary: true,
       ecc: false,
     },
@@ -51,6 +55,8 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.05,
       discThreshold: 0.06,
       foreground: true,
+      obliqueSynthesis: true,
+      full360: true,
       ternary: true,
       ecc: false,
     },
@@ -67,6 +73,8 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.0,
       discThreshold: 0.10,
       foreground: false,
+      obliqueSynthesis: true,
+      full360: false,
       ternary: true,
       ecc: false,
     },
@@ -440,6 +448,8 @@ export function applyPreset(presetId) {
       }
     };
     setToggle("toggle-foreground", v.foreground);
+    if (typeof v.obliqueSynthesis === "boolean") setToggle("toggle-oblique", v.obliqueSynthesis);
+    if (typeof v.full360 === "boolean") setToggle("toggle-full360", v.full360);
     setToggle("toggle-ternary", v.ternary);
     setToggle("toggle-ecc", v.ecc);
 
@@ -702,7 +712,16 @@ function wireSettingsGuide() {
     });
   });
 
-  ["routing-select", "depth-scale", "disc-threshold", "toggle-foreground", "toggle-ternary", "toggle-ecc"].forEach(
+  [
+    "routing-select",
+    "depth-scale",
+    "disc-threshold",
+    "toggle-foreground",
+    "toggle-oblique",
+    "toggle-full360",
+    "toggle-ternary",
+    "toggle-ecc",
+  ].forEach(
     (id) => {
       const el = $(id);
       if (!el) return;

@@ -164,7 +164,8 @@ async function loadGLBIntoViewport(glbUrl, fallbackImgUrl, cameraMeta = null) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         mats.forEach((m) => {
           m.wireframe = state.three.wireframe;
-          m.side = THREE.DoubleSide;
+          // Respect GLB material doubleSided flag so 360° closed shells and single-sided
+          // backgrounds cleanly back-face cull when orbiting behind the subject (90°–270°)!
           if (m.map) {
             m.map.anisotropy = maxAniso;
             m.map.needsUpdate = true;

@@ -363,3 +363,86 @@ def test_edge_health_and_api_npu_profiles_endpoint(tmp_path: Path) -> None:
         payload = r2.json()
         assert "environment" in payload
         assert len(payload["profiles"]) >= 4
+
+
+# ---------------------------------------------------------------------------
+# 5. Real-Photo Discontinuity Purification & Unobstructed 360° Orbits
+# ---------------------------------------------------------------------------
+
+
+def test_depth_purified_foreground_preserves_bg_holes_and_prunes_tendrils() -> None:
+    """Verify background-depth through-holes (e.g. ponytail-neck gap, chair webbing)
+    stay open while genuine foreground matte dropouts are filled, recessed thin
+    tendrils (chair rails) are pruned, and primary_only drops corner clutter."""
+    from ternary_ai.ai.mesh_builder import (
+        _extract_clean_foreground_mask,
+        compute_ternary_discontinuity_mask,
+    )
+
+    h, w = 160, 128
+    depth = np.full((h, w), 0.15, dtype=np.float32)
+    matte = np.zeros((h, w), dtype=np.float32)
+
+    # Main subject body (depth ~0.60)
+    matte[20:140, 34:86] = 1.0
+    depth[20:140, 34:86] = 0.60
+
+    # 1. Background-depth through-hole inside subject (e.g. ponytail-neck gap, depth=0.18!)
+    matte[42:54, 68:76] = 0.0
+    depth[42:54, 68:76] = 0.18
+
+    # 2. True foreground-depth matte dropout inside subject (depth=0.60!) -> SHOULD be filled!
+    matte[80:86, 54:60] = 0.0
+    depth[80:86, 54:60] = 0.60
+
+    # 3. Thin recessed chair-rail tendril sticking off right side (4px wide, depth=0.38!)
+    matte[68:72, 86:112] = 1.0
+    depth[68:72, 86:112] = 0.38
+
+    # 4. Separate corner foreground clutter touching bottom-right border (depth=0.95!)
+    matte[122:160, 100:128] = 1.0
+    depth[122:160, 100:128] = 0.95
+
+    tern = compute_ternary_discontinuity_mask(depth, threshold=0.06)
+
+    fg_scene, _ = _extract_clean_foreground_mask(
+        depth, tern, 0.06, fg_subject_mask=matte, primary_only=False
+    )
+    assert fg_scene is not None
+    # Background through-hole MUST remain open (False)
+    assert not fg_scene[48, 72], "Background-depth through-hole was blindly filled!"
+    # Foreground-depth dropout MUST be filled (True)
+    assert fg_scene[83, 57], "Foreground-depth matte dropout should be filled!"
+    # Thin recessed chair-rail tendril MUST be pruned out
+    assert not fg_scene[70, 102], "Thin recessed chair-rail tendril was not pruned!"
+
+    # In primary_only (isolated foreground) mode, disconnected corner clutter is also dropped
+    fg_iso, _ = _extract_clean_foreground_mask(
+        depth, tern, 0.06, fg_subject_mask=matte, primary_only=True
+    )
+    assert fg_iso is not None
+    assert not fg_iso[145, 115], "Disconnected border corner clutter should be dropped in isolated mode!"
+
+
+def test_full_360_backface_culls_background_sheet(tmp_path: Path) -> None:
+    """In full_360 mode, the background sheet must be single-sided (doubleSided=False)
+    so orbiting behind the subject (90°–270°) gives a 100% unobstructed 180° back view."""
+    rgb, depth, fg = _make_turned_portrait(144, 144)
+    builder = MeshBuilder()
+    res = builder.build(
+        rgb,
+        depth,
+        fg_subject_mask=fg,
+        max_grid=72,
+        output_dir=tmp_path / "bf_360",
+        job_id="bf_360",
+        export_formats=("glb",),
+        full_360=True,
+    )
+    scene = trimesh.load(str(res.files["glb"]), force="scene")
+    assert "background" in scene.geometry
+    bg_mat = scene.geometry["background"].visual.material
+    assert getattr(bg_mat, "doubleSided", True) is False, (
+        "Background material must be single-sided (doubleSided=False) in full_360 mode!"
+    )
+

@@ -356,13 +356,178 @@ def _otsu_threshold_values(values: np.ndarray) -> float:
     return float(centers[int(np.argmax(between))])
 
 
+def _purify_foreground_mask_with_depth(
+    fg_raw: np.ndarray,
+    depth_grid: np.ndarray,
+    discontinuity_threshold: float,
+    *,
+    min_area: int,
+    primary_only: bool = False,
+) -> np.ndarray:
+    """Purify a binary foreground mask using depth consistency.
+
+    1. Refuses to fill genuine background-depth through-holes (e.g. ponytail-to-neck
+       gaps, arm-loop openings, webbed chair slots).
+    2. Cuts strictly in-mask depth cliffs so disconnected background tendrils (e.g.
+       thin chair rails behind an elbow) and background-depth pockets (e.g. grass
+       visible through webbing) are cleanly ejected back to the background layer.
+    3. Re-attaches 1-2 px depth-consistent rim pixels per surviving component without
+       bridging across depth cliffs.
+    """
+    h, w = depth_grid.shape
+    total_px = h * w
+    mask_u8 = fg_raw.astype(np.uint8)
+    try:
+        import cv2
+    except ImportError:
+        return fg_raw.astype(bool)
+
+    # Gentle 3x3 speckle cleanup only — NEVER use large closing kernels that bridge gaps!
+    k3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_OPEN, k3)
+    fg_b = mask_u8 > 0
+    if not np.any(fg_b):
+        return fg_b
+
+    # Prune thin recessed background tendrils (e.g. narrow metal chair rails / background
+    # bars <= 7 px wide sticking off a hip or elbow at a deeper depth than the subject core)
+    # without touching ears, fingers, or limbs that sit at or in front of body depth!
+    k_thin = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    thick_core = cv2.morphologyEx(mask_u8, cv2.MORPH_OPEN, k_thin) > 0
+    thin_parts = fg_b & (~thick_core)
+    if np.any(thick_core) and np.any(thin_parts):
+        _, n_idx_t = cv2.distanceTransformWithLabels(
+            (~thick_core).astype(np.uint8), cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
+        )
+        ty_c, tx_c = np.nonzero(thick_core)
+        tc_ds = depth_grid[ty_c, tx_c]
+        if int(n_idx_t.max()) == len(tc_ds):
+            near_body_d = tc_ds[np.clip(n_idx_t - 1, 0, len(tc_ds) - 1)]
+            # Drop thin tendrils that sit noticeably deeper behind the adjacent body
+            recessed_tendril = thin_parts & ((near_body_d - depth_grid) > 0.022)
+            if np.any(recessed_tendril):
+                fg_b = fg_b & (~recessed_tendril)
+                mask_u8 = fg_b.astype(np.uint8)
+
+    # Strictly in-mask neighbor depth jumps
+    g_in = np.zeros((h, w), dtype=np.float32)
+    vy = fg_b[1:, :] & fg_b[:-1, :]
+    dy = np.where(vy, np.abs(depth_grid[1:, :] - depth_grid[:-1, :]), 0.0)
+    g_in[1:, :] = np.maximum(g_in[1:, :], dy)
+    g_in[:-1, :] = np.maximum(g_in[:-1, :], dy)
+    vx = fg_b[:, 1:] & fg_b[:, :-1]
+    dx = np.where(vx, np.abs(depth_grid[:, 1:] - depth_grid[:, :-1]), 0.0)
+    g_in[:, 1:] = np.maximum(g_in[:, 1:], dx)
+    g_in[:, :-1] = np.maximum(g_in[:, :-1], dx)
+
+    cliff_cut = max(0.045, min(0.11, float(discontinuity_threshold) * 0.78))
+    coherent = fg_b & (g_in < cliff_cut)
+    n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(coherent.astype(np.uint8), connectivity=4)
+
+    # Collect depth-coherent components above min_area
+    bg_med = float(np.median(depth_grid[~fg_b])) if np.any(~fg_b) else 0.0
+    comps: list[tuple[int, int, float, bool]] = []
+    for lbl in range(1, n_lbl):
+        area = int(stats[lbl, cv2.CC_STAT_AREA])
+        if area < min_area:
+            continue
+        comp_m = labels == lbl
+        med_d = float(np.median(depth_grid[comp_m]))
+        touches_border = (
+            stats[lbl, cv2.CC_STAT_LEFT] == 0
+            or stats[lbl, cv2.CC_STAT_TOP] == 0
+            or (stats[lbl, cv2.CC_STAT_LEFT] + stats[lbl, cv2.CC_STAT_WIDTH]) >= w
+            or (stats[lbl, cv2.CC_STAT_TOP] + stats[lbl, cv2.CC_STAT_HEIGHT]) >= h
+        )
+        # Reject recessed background-depth islands mistakenly caught by the matte
+        if med_d < bg_med + 0.025 and area < int(total_px * 0.12):
+            continue
+        comps.append((lbl, area, med_d, touches_border))
+
+    if not comps:
+        # Fallback: keep standard connected components of fg_b above min_area
+        n2, l2, s2, _ = cv2.connectedComponentsWithStats(mask_u8, connectivity=8)
+        clean = np.zeros_like(mask_u8)
+        for lbl in range(1, n2):
+            if s2[lbl, cv2.CC_STAT_AREA] >= min_area:
+                clean[l2 == lbl] = 1
+        return clean.astype(bool)
+
+    comps.sort(key=lambda item: item[1], reverse=True)
+    main_lbl, main_area, main_med_d, _ = comps[0]
+
+    kept_lbls: list[int] = [main_lbl]
+    for lbl, area, med_d, touches_border in comps[1:]:
+        if primary_only:
+            # In isolated 3D cutout mode, drop incidental corner/border clutter at a
+            # completely different depth plane (e.g. a close lawn-chair corner in front of legs)
+            if touches_border and abs(med_d - main_med_d) > 0.20 and area < int(0.35 * main_area):
+                continue
+        kept_lbls.append(lbl)
+
+    # Re-attach 1-2 px adjacent rim pixels inside fg_b ONLY if depth matches that component
+    clean = np.zeros((h, w), dtype=np.uint8)
+    k_grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    for lbl in kept_lbls:
+        cm = labels == lbl
+        c_med = float(np.median(depth_grid[cm]))
+        # Compute local depth envelope via 1px dilation of component depth
+        dil_m = (cv2.dilate(cm.astype(np.uint8), k_grow) > 0) & fg_b
+        ring_cand = dil_m & (~cm)
+        if np.any(ring_cand):
+            # Nearest in-component depth via distanceTransformWithLabels
+            _, nidx = cv2.distanceTransformWithLabels(
+                (~cm).astype(np.uint8), cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
+            )
+            cy_c, cx_c = np.nonzero(cm)
+            c_ds = depth_grid[cy_c, cx_c]
+            if int(nidx.max()) == len(c_ds):
+                near_d = c_ds[np.clip(nidx - 1, 0, len(c_ds) - 1)]
+                same_layer = np.abs(depth_grid - near_d) < cliff_cut
+            else:
+                same_layer = np.abs(depth_grid - c_med) < max(0.12, cliff_cut * 1.5)
+            cm = cm | (ring_cand & same_layer)
+        clean[cm] = 1
+
+    # Depth-verified hole filling: ONLY fill small interior holes whose depth matches
+    # the surrounding foreground ring (NEVER fill real background gaps like ponytail/webbing!)
+    inv = (1 - clean).astype(np.uint8)
+    n_bg, bg_labels, bg_stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
+    hole_tol = max(0.045, float(discontinuity_threshold) * 0.70)
+    k_ring = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    for lbl in range(1, n_bg):
+        h_area = int(bg_stats[lbl, cv2.CC_STAT_AREA])
+        if h_area >= int(total_px * 0.03):
+            continue
+        touches_border = (
+            bg_stats[lbl, cv2.CC_STAT_LEFT] == 0
+            or bg_stats[lbl, cv2.CC_STAT_TOP] == 0
+            or (bg_stats[lbl, cv2.CC_STAT_LEFT] + bg_stats[lbl, cv2.CC_STAT_WIDTH]) >= w
+            or (bg_stats[lbl, cv2.CC_STAT_TOP] + bg_stats[lbl, cv2.CC_STAT_HEIGHT]) >= h
+        )
+        if touches_border:
+            continue
+        hm = bg_labels == lbl
+        ring = (cv2.dilate(hm.astype(np.uint8), k_ring) > 0) & (clean > 0)
+        if not np.any(ring):
+            continue
+        hole_d = float(np.median(depth_grid[hm]))
+        ring_d = float(np.median(depth_grid[ring]))
+        if abs(ring_d - hole_d) < hole_tol:
+            clean[hm] = 1
+
+    return clean.astype(bool)
+
+
 def _extract_clean_foreground_mask(
     depth_grid: np.ndarray,
     ternary_grid: np.ndarray,
     discontinuity_threshold: float,
     fg_subject_mask: np.ndarray | None = None,
+    *,
+    primary_only: bool = False,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """Obtain a sub-pixel-smooth foreground subject mask and soft alpha for two-layer LDM.
+    """Obtain a sub-pixel-smooth, depth-purified foreground mask and soft alpha.
 
     Returns ``(fg_mask_bool, smooth_alpha_or_None)``.
     """
@@ -374,48 +539,24 @@ def _extract_clean_foreground_mask(
         m = np.clip(np.asarray(fg_subject_mask, dtype=np.float32), 0.0, 1.0)
         if m.shape != (h, w):
             m = np.clip(_resize_depth(m, w, h), 0.0, 1.0)
-        # Smooth alpha contour before thresholding (eliminates grid sawtooth jags & 1px ghost ring)
-        m_smooth = _blur_2d(m, sigma=max(1.4, min(h, w) / 220.0))
-        # Threshold at 0.42 so hair fringe is 100% covered with ZERO exposed ghost halo at 0 deg
-        fg_raw = m_smooth >= 0.42
+        # Gentle smoothing preserves crisp hair/limb gaps without swallowing background halos
+        m_smooth = _blur_2d(m, sigma=max(0.85, min(h, w) / 420.0))
+        fg_raw = m_smooth >= 0.48
         fg_frac = float(fg_raw.mean())
-        if 0.03 <= fg_frac <= 0.88:
+        if 0.02 <= fg_frac <= 0.90:
             fg_med = float(np.median(depth_grid[fg_raw]))
-            bg_med = float(np.median(depth_grid[~fg_raw]))
-            if (fg_med - bg_med) >= max(0.08, discontinuity_threshold):
-                mask_u8 = fg_raw.astype(np.uint8)
-                try:
-                    import cv2
-
-                    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-                    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-                    mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_CLOSE, k_close)
-                    mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_OPEN, k_open)
-
-                    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask_u8, connectivity=8)
-                    clean = np.zeros_like(mask_u8)
-                    for lbl in range(1, num_labels):
-                        if stats[lbl, cv2.CC_STAT_AREA] >= min_area:
-                            clean[labels == lbl] = 1
-
-                    inv = (1 - clean).astype(np.uint8)
-                    n_bg, bg_labels, bg_stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
-                    for lbl in range(1, n_bg):
-                        touches_border = (
-                            bg_stats[lbl, cv2.CC_STAT_LEFT] == 0
-                            or bg_stats[lbl, cv2.CC_STAT_TOP] == 0
-                            or (bg_stats[lbl, cv2.CC_STAT_LEFT] + bg_stats[lbl, cv2.CC_STAT_WIDTH]) >= w
-                            or (bg_stats[lbl, cv2.CC_STAT_TOP] + bg_stats[lbl, cv2.CC_STAT_HEIGHT]) >= h
-                        )
-                        if not touches_border and bg_stats[lbl, cv2.CC_STAT_AREA] < int(total_px * 0.03):
-                            clean[bg_labels == lbl] = 1
-
-                    if float(clean.mean()) >= 0.02:
-                        # Re-smooth binary mask to create a crisp signed distance field for contour snapping
-                        alpha_clean = _blur_2d(clean.astype(np.float32), sigma=1.6)
-                        return clean.astype(bool), alpha_clean
-                except ImportError:
-                    return fg_raw, m_smooth
+            bg_med = float(np.median(depth_grid[~fg_raw])) if np.any(~fg_raw) else 0.0
+            if primary_only or (fg_med - bg_med) >= max(0.06, discontinuity_threshold * 0.85):
+                clean_b = _purify_foreground_mask_with_depth(
+                    fg_raw,
+                    depth_grid,
+                    discontinuity_threshold,
+                    min_area=min_area,
+                    primary_only=primary_only,
+                )
+                if float(clean_b.mean()) >= 0.015:
+                    alpha_clean = _blur_2d(clean_b.astype(np.float32), sigma=1.4)
+                    return clean_b, alpha_clean
 
     # Fallback: Depth-cliff + Otsu segmentation (offline/unit-test path)
     pos_vals = depth_grid[ternary_grid > 0]
@@ -434,37 +575,13 @@ def _extract_clean_foreground_mask(
     if (fg_med - bg_med) < max(0.10, discontinuity_threshold * 1.25):
         return None, None
 
-    mask_u8 = fg_raw.astype(np.uint8)
-    try:
-        import cv2
-
-        k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-        mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_CLOSE, k_close)
-        mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_OPEN, k_open)
-
-        num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask_u8, connectivity=8)
-        clean = np.zeros_like(mask_u8)
-        for lbl in range(1, num_labels):
-            if stats[lbl, cv2.CC_STAT_AREA] >= min_area:
-                clean[labels == lbl] = 1
-
-        inv = (1 - clean).astype(np.uint8)
-        n_bg, bg_labels, bg_stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
-        for lbl in range(1, n_bg):
-            touches_border = (
-                bg_stats[lbl, cv2.CC_STAT_LEFT] == 0
-                or bg_stats[lbl, cv2.CC_STAT_TOP] == 0
-                or (bg_stats[lbl, cv2.CC_STAT_LEFT] + bg_stats[lbl, cv2.CC_STAT_WIDTH]) >= w
-                or (bg_stats[lbl, cv2.CC_STAT_TOP] + bg_stats[lbl, cv2.CC_STAT_HEIGHT]) >= h
-            )
-            if not touches_border and bg_stats[lbl, cv2.CC_STAT_AREA] < int(total_px * 0.025):
-                clean[bg_labels == lbl] = 1
-
-        mask_out = clean.astype(bool)
-    except ImportError:
-        mask_out = fg_raw
-
+    mask_out = _purify_foreground_mask_with_depth(
+        fg_raw,
+        depth_grid,
+        discontinuity_threshold,
+        min_area=min_area,
+        primary_only=primary_only,
+    )
     if float(mask_out.mean()) < 0.02:
         return None, None
     return mask_out, _blur_2d(mask_out.astype(np.float32), sigma=1.4)
@@ -474,48 +591,62 @@ def _stabilize_foreground_rim_depth(
     depth_sculpted: np.ndarray,
     fg_mask: np.ndarray,
 ) -> np.ndarray:
-    """Replace blurred cliff-drop depth pixels along the foreground rim with clean interior depth."""
+    """Replace blurred cliff-drop depth pixels along each foreground component's rim
+    with clean local interior depth (per-component so distinct depth objects never bleed)."""
     h, w = depth_sculpted.shape
     out = depth_sculpted.astype(np.float32, copy=True)
     try:
         import cv2
 
-        pad_m = np.pad(fg_mask.astype(np.uint8), 1, mode="edge")
-        dist_in = cv2.distanceTransform(pad_m, cv2.DIST_L2, 5)[1:-1, 1:-1]
-        rim_band = max(4.5, min(h, w) / 62.0)
-        core = fg_mask & (dist_in >= rim_band)
-        if np.any(core):
-            fg_p10 = float(np.percentile(out[core], 10.0))
-            core_clean = core & (out >= fg_p10 - 0.045)
-            if np.any(core_clean):
+        n_lbl, labels = cv2.connectedComponents(fg_mask.astype(np.uint8), connectivity=8)
+        rim_band = max(5.5, min(h, w) / 52.0)
+
+        for lbl in range(1, n_lbl):
+            comp = labels == lbl
+            if int(comp.sum()) < 32:
+                continue
+
+            pad_m = np.pad(comp.astype(np.uint8), 1, mode="edge")
+            dist_in = cv2.distanceTransform(pad_m, cv2.DIST_L2, 5)[1:-1, 1:-1]
+            local_rim = min(rim_band, max(3.0, float(dist_in[comp].max()) * 0.45))
+            core = comp & (dist_in >= local_rim)
+            if not np.any(core):
+                continue
+
+            # Reject local deep background-bleed spikes (e.g. narrow ponytail/wispy hair tips
+            # next to an opened background hole!) from core so clean head/body depth repairs them!
+            comp_med_blur = _masked_gaussian_smooth(out, comp, sigma=max(5.0, min(h, w) / 56.0))
+            comp_p05 = float(np.percentile(out[core], 5.0))
+            core_clean = core & (out >= comp_p05 - 0.04) & ((comp_med_blur - out) < 0.045)
+            if int(core_clean.sum()) >= 16:
                 core = core_clean
 
-        rim = fg_mask & (~core)
-        if not np.any(core) or not np.any(rim):
-            return out
+            rim = comp & (~core)
+            if not np.any(rim):
+                continue
 
-        _, nearest_idx = cv2.distanceTransformWithLabels(
-            (~core).astype(np.uint8),
-            cv2.DIST_L2,
-            5,
-            labelType=cv2.DIST_LABEL_PIXEL,
-        )
-        core_ys, core_xs = np.nonzero(core)
-        core_depths = out[core_ys, core_xs]
-        if int(nearest_idx.max()) == len(core_depths):
-            nearest_depth = core_depths[np.clip(nearest_idx - 1, 0, len(core_depths) - 1)]
-        else:
-            w_core = core.astype(np.float32)
-            nearest_depth = _blur_2d(out * w_core, sigma=5.0) / np.maximum(_blur_2d(w_core, sigma=5.0), 1e-5)
+            _, nearest_idx = cv2.distanceTransformWithLabels(
+                (~core).astype(np.uint8),
+                cv2.DIST_L2,
+                5,
+                labelType=cv2.DIST_LABEL_PIXEL,
+            )
+            core_ys, core_xs = np.nonzero(core)
+            core_depths = out[core_ys, core_xs]
+            if int(nearest_idx.max()) == len(core_depths):
+                nearest_depth = core_depths[np.clip(nearest_idx - 1, 0, len(core_depths) - 1)]
+            else:
+                w_core = core.astype(np.float32)
+                nearest_depth = _blur_2d(out * w_core, sigma=5.0) / np.maximum(_blur_2d(w_core, sigma=5.0), 1e-5)
 
-        dip = np.maximum(0.0, nearest_depth - out)
-        fix_w = np.clip((dip - 0.008) / 0.025, 0.0, 1.0)
-        outer_w = np.clip(1.0 - (dist_in - 1.0) / max(3.5, rim_band * 0.7), 0.0, 1.0)
-        w_blend = np.maximum(fix_w, outer_w * 0.88)
-        out[rim] = out[rim] * (1.0 - w_blend[rim]) + nearest_depth[rim] * w_blend[rim]
-        # Gently smooth ONLY the repaired rim band (preserve crisp face interior!)
-        rim_smooth = _masked_gaussian_smooth(out, fg_mask, sigma=max(1.5, min(h, w) / 220.0))
-        out[rim] = out[rim] * 0.35 + rim_smooth[rim] * 0.65
+            dip = np.maximum(0.0, nearest_depth - out)
+            fix_w = np.clip((dip - 0.008) / 0.020, 0.0, 1.0)
+            outer_w = np.clip(1.0 - (dist_in - 1.0) / max(3.5, local_rim * 0.65), 0.0, 1.0)
+            w_blend = np.maximum(fix_w, outer_w * 0.88)
+            out[rim] = out[rim] * (1.0 - w_blend[rim]) + nearest_depth[rim] * w_blend[rim]
+
+            rim_smooth = _masked_gaussian_smooth(out, comp, sigma=max(1.5, min(h, w) / 220.0))
+            out[rim] = out[rim] * 0.35 + rim_smooth[rim] * 0.65
     except Exception:
         pass
     return out
@@ -1901,15 +2032,31 @@ class MeshBuilder:
         fg_mask_grid: np.ndarray | None = None
         fg_alpha_smooth: np.ndarray | None = None
         use_layered_ldm = False
-        if mask_grid is None and raw_cliff_faces > 0 and discontinuity_threshold < 0.45:
+        include_background = True
+        if mask_grid is not None:
+            # Isolated foreground cutout: route through the SAME high-quality sculpted
+            # foreground + optional 360° back-shell pipeline, simply omitting Layer A (background)!
+            fg_mask_grid, fg_alpha_smooth = _extract_clean_foreground_mask(
+                depth_clamped,
+                ternary_grid,
+                discontinuity_threshold,
+                fg_subject_mask=mask_grid,
+                primary_only=True,
+            )
+            if fg_mask_grid is not None:
+                use_layered_ldm = True
+                include_background = False
+        elif raw_cliff_faces > 0 and discontinuity_threshold < 0.45:
             fg_mask_grid, fg_alpha_smooth = _extract_clean_foreground_mask(
                 depth_clamped,
                 ternary_grid,
                 discontinuity_threshold,
                 fg_subject_mask=fg_subject_mask,
+                primary_only=False,
             )
             if fg_mask_grid is not None:
                 use_layered_ldm = True
+                include_background = True
 
         frame_border_grid = np.zeros((gh, gw), dtype=bool)
         frame_border_grid[0, :] = True
@@ -1956,6 +2103,12 @@ class MeshBuilder:
             z_fg = _soften_face_steep_slopes_2d(
                 z_fg, fg_mask_grid, face_weight, focal, max_slope_world=0.80, iterations=12
             )
+            # Gently soften extreme self-occlusion cliffs on body/limbs (e.g. hands/phone over shirt)
+            # so limbs stay organically connected without gaping waist slits or rubber-sheet curtains!
+            body_w = np.clip(1.0 - face_weight, 0.0, 1.0) * fg_mask_grid.astype(np.float32)
+            z_fg = _soften_face_steep_slopes_2d(
+                z_fg, fg_mask_grid, body_w, focal, max_slope_world=1.35, iterations=10
+            )
 
             xs_fg = (cols - cx) * z_fg_unbeveled / focal
             ys_fg = -(rows - cy) * z_fg_unbeveled / focal
@@ -1995,6 +2148,20 @@ class MeshBuilder:
 
             fg_flat = fg_mask_grid.reshape(-1)
             keep_fg = np.all(fg_flat[all_faces], axis=1)
+            # Cull only severe inter-object internal cliffs inside fg_mask (> 0.14 disparity jump)
+            # while keeping moderate intra-subject self-occlusions (e.g. arm over torso, turned cheek)
+            # smoothly connected and slope-clamped so 360° orbits have zero slits AND zero rubber sheets!
+            internal_culled = 0
+            if discontinuity_threshold < 0.45 and np.any(keep_fg):
+                fg_cliff_thresh = max(0.14, float(discontinuity_threshold) * 1.95)
+                d_clean_flat = depth_fg_clean.reshape(-1)
+                tri_dfg = d_clean_flat[all_faces]
+                fg_d_span = tri_dfg.max(axis=1) - tri_dfg.min(axis=1)
+                valid_internal = fg_d_span <= fg_cliff_thresh
+                kept_after_cut = keep_fg & valid_internal
+                if int(kept_after_cut.sum()) >= max(32, int(0.45 * int(keep_fg.sum()))):
+                    internal_culled = int(keep_fg.sum()) - int(kept_after_cut.sum())
+                    keep_fg = kept_after_cut
             fg_faces_raw = all_faces[keep_fg]
             if len(fg_faces_raw) == 0:
                 use_layered_ldm = False
@@ -2116,47 +2283,20 @@ class MeshBuilder:
                 # Ensure background wall stays behind the closed 360° rear cranium!
                 z_fg_deepest_grid = np.maximum(z_fg, -z_back_rh_grid).astype(np.float32)
                 full_360_applied = True
-                reconstructed_with = "layered-depth-mesh-360"
+                reconstructed_with = "layered-depth-mesh-360" if include_background else "isolated-360-mesh"
 
-            # ── Layer A: Seam-Free GPU RANSAC Planar Watertight Background Sheet ──
-            otsu_fg = _otsu_threshold_values(depth_clamped)
-            bg_depth_grid, bg_dil_mask, near_bg_region = _reconstruct_planar_background_depth(
-                depth_clamped, fg_mask_grid, otsu_fg=otsu_fg
-            )
-            z_bg = _disparity_to_z(bg_depth_grid, depth_scale)
-
-            # Guarantee background behind foreground stays strictly behind inflated cranium / 360° back shell
-            z_bg = np.where(fg_mask_grid, np.maximum(z_bg, z_fg_deepest_grid + 0.045), z_bg).astype(np.float32)
-
-            xs_bg = (cols - cx) * z_bg / focal
-            ys_bg = -(rows - cy) * z_bg / focal
-            zs_bg = -z_bg
-
-            bg_verts = np.stack([xs_bg, ys_bg, zs_bg], axis=-1).reshape(-1, 3).astype(np.float32)
-            bg_uvs = bg_uvs_all
-            bg_faces = all_faces.astype(np.int32)
-
-            if smooth_iters > 0:
-                bg_verts = _taubin_smooth(
-                    bg_verts,
-                    bg_faces,
-                    iterations=max(2, smooth_iters),
-                    lamb=0.30,
-                    mu=-0.28,
-                    lock_mask=border_flat,
-                )
+            if not include_background:
+                reconstructed_with = "isolated-360-mesh" if full_360_applied else "isolated-sculpted-mesh"
 
             # Optical-axis Z centering: subject pivot at (0,0,0), original camera at (0,0,+z_pivot)
             z_pivot = float(np.median(z_fg_unbeveled[fg_mask_grid]))
             fg_verts[:, 2] += z_pivot
-            bg_verts[:, 2] += z_pivot
             if back_verts is not None:
                 back_verts[:, 2] += z_pivot
 
             fg_normals = _smooth_rim_normals(
                 _compute_vertex_normals(fg_verts, fg_faces), fg_faces, fg_bnd_mask, iterations=3
             )
-            bg_normals = _compute_vertex_normals(bg_verts, bg_faces)
 
             back_normals: np.ndarray | None = None
             if back_verts is not None and back_faces is not None and shared_bnd_mask is not None:
@@ -2170,45 +2310,99 @@ class MeshBuilder:
                 fg_normals[idx_s] = seam_unit
                 back_normals[idx_s] = seam_unit
 
-            rgb_bg_full = _inpaint_background_rgb_layered(
-                rgb_u8, fg_mask_grid, near_bg_region_grid=near_bg_region
-            )
-            albedo_bg_img = Image.fromarray(rgb_bg_full, mode="RGB")
-            rgb_bg_grid = _resize_rgb(rgb_bg_full, gw, gh) if (gh, gw) != (orig_h, orig_w) else rgb_bg_full
-            bg_colors = rgb_bg_grid.reshape(-1, 3).astype(np.uint8)
-
             fg_layer_tuple = (fg_verts, fg_faces, fg_normals, fg_uvs)
-            bg_layer_tuple = (bg_verts, bg_faces, bg_normals, bg_uvs)
 
-            if (
-                back_verts is not None
-                and back_faces is not None
-                and back_normals is not None
-                and back_uvs is not None
-                and back_colors is not None
-            ):
-                fg_back_layer_tuple = (back_verts, back_faces, back_normals, back_uvs)
-                fg_v_cnt = len(fg_verts)
-                fb_v_cnt = len(back_verts)
-                fg_back_face_start = len(fg_faces)
-                bg_face_start = len(fg_faces) + len(back_faces)
-                vertices = np.concatenate([fg_verts, back_verts, bg_verts], axis=0)
-                normals = np.concatenate([fg_normals, back_normals, bg_normals], axis=0)
-                faces = np.concatenate(
-                    [fg_faces, back_faces + fg_v_cnt, bg_faces + fg_v_cnt + fb_v_cnt],
-                    axis=0,
+            if include_background:
+                # ── Layer A: Seam-Free GPU RANSAC Planar Watertight Background Sheet ──
+                otsu_fg = _otsu_threshold_values(depth_clamped)
+                bg_depth_grid, bg_dil_mask, near_bg_region = _reconstruct_planar_background_depth(
+                    depth_clamped, fg_mask_grid, otsu_fg=otsu_fg
                 )
-                uvs = np.concatenate([fg_uvs, back_uvs, bg_uvs], axis=0)
-                colors_rgb = np.concatenate([fg_colors, back_colors, bg_colors], axis=0)
+                z_bg = _disparity_to_z(bg_depth_grid, depth_scale)
+
+                # Guarantee background behind foreground stays strictly behind inflated cranium / 360° back shell
+                z_bg = np.where(fg_mask_grid, np.maximum(z_bg, z_fg_deepest_grid + 0.045), z_bg).astype(np.float32)
+
+                xs_bg = (cols - cx) * z_bg / focal
+                ys_bg = -(rows - cy) * z_bg / focal
+                zs_bg = -z_bg
+
+                bg_verts = np.stack([xs_bg, ys_bg, zs_bg], axis=-1).reshape(-1, 3).astype(np.float32)
+                bg_uvs = bg_uvs_all
+                bg_faces = all_faces.astype(np.int32)
+
+                if smooth_iters > 0:
+                    bg_verts = _taubin_smooth(
+                        bg_verts,
+                        bg_faces,
+                        iterations=max(2, smooth_iters),
+                        lamb=0.30,
+                        mu=-0.28,
+                        lock_mask=border_flat,
+                    )
+                bg_verts[:, 2] += z_pivot
+                bg_normals = _compute_vertex_normals(bg_verts, bg_faces)
+
+                rgb_bg_full = _inpaint_background_rgb_layered(
+                    rgb_u8, fg_mask_grid, near_bg_region_grid=near_bg_region
+                )
+                albedo_bg_img = Image.fromarray(rgb_bg_full, mode="RGB")
+                rgb_bg_grid = _resize_rgb(rgb_bg_full, gw, gh) if (gh, gw) != (orig_h, orig_w) else rgb_bg_full
+                bg_colors = rgb_bg_grid.reshape(-1, 3).astype(np.uint8)
+                bg_layer_tuple = (bg_verts, bg_faces, bg_normals, bg_uvs)
+
+                if (
+                    back_verts is not None
+                    and back_faces is not None
+                    and back_normals is not None
+                    and back_uvs is not None
+                    and back_colors is not None
+                ):
+                    fg_back_layer_tuple = (back_verts, back_faces, back_normals, back_uvs)
+                    fg_v_cnt = len(fg_verts)
+                    fb_v_cnt = len(back_verts)
+                    fg_back_face_start = len(fg_faces)
+                    bg_face_start = len(fg_faces) + len(back_faces)
+                    vertices = np.concatenate([fg_verts, back_verts, bg_verts], axis=0)
+                    normals = np.concatenate([fg_normals, back_normals, bg_normals], axis=0)
+                    faces = np.concatenate(
+                        [fg_faces, back_faces + fg_v_cnt, bg_faces + fg_v_cnt + fb_v_cnt],
+                        axis=0,
+                    )
+                    uvs = np.concatenate([fg_uvs, back_uvs, bg_uvs], axis=0)
+                    colors_rgb = np.concatenate([fg_colors, back_colors, bg_colors], axis=0)
+                else:
+                    fg_vert_count = len(fg_verts)
+                    bg_face_start = len(fg_faces)
+                    vertices = np.concatenate([fg_verts, bg_verts], axis=0)
+                    normals = np.concatenate([fg_normals, bg_normals], axis=0)
+                    faces = np.concatenate([fg_faces, bg_faces + fg_vert_count], axis=0)
+                    uvs = np.concatenate([fg_uvs, bg_uvs], axis=0)
+                    colors_rgb = np.concatenate([fg_colors, bg_colors], axis=0)
             else:
-                fg_vert_count = len(fg_verts)
-                bg_face_start = len(fg_faces)
-                vertices = np.concatenate([fg_verts, bg_verts], axis=0)
-                normals = np.concatenate([fg_normals, bg_normals], axis=0)
-                faces = np.concatenate([fg_faces, bg_faces + fg_vert_count], axis=0)
-                uvs = np.concatenate([fg_uvs, bg_uvs], axis=0)
-                colors_rgb = np.concatenate([fg_colors, bg_colors], axis=0)
-            culled_faces = raw_cliff_faces
+                # Isolated foreground subject (no background wall!)
+                if (
+                    back_verts is not None
+                    and back_faces is not None
+                    and back_normals is not None
+                    and back_uvs is not None
+                    and back_colors is not None
+                ):
+                    fg_back_layer_tuple = (back_verts, back_faces, back_normals, back_uvs)
+                    fg_v_cnt = len(fg_verts)
+                    fg_back_face_start = len(fg_faces)
+                    vertices = np.concatenate([fg_verts, back_verts], axis=0)
+                    normals = np.concatenate([fg_normals, back_normals], axis=0)
+                    faces = np.concatenate([fg_faces, back_faces + fg_v_cnt], axis=0)
+                    uvs = np.concatenate([fg_uvs, back_uvs], axis=0)
+                    colors_rgb = np.concatenate([fg_colors, back_colors], axis=0)
+                else:
+                    vertices = fg_verts
+                    normals = fg_normals
+                    faces = fg_faces
+                    uvs = fg_uvs
+                    colors_rgb = fg_colors
+            culled_faces = raw_cliff_faces + internal_culled
         else:
             # Single-layer reconstruction (smooth scenes or explicit foreground isolation cutout)
             depth_sculpted = _sculpt_foreground_relief(depth_clamped)
@@ -2416,7 +2610,9 @@ class MeshBuilder:
                         baseColorTexture=bg_tex,
                         metallicFactor=0.0,
                         roughnessFactor=0.92,
-                        doubleSided=True,
+                        # Back-face cull the background plane in 360° mode so orbiting behind
+                        # the subject (90°–270°) gives a 100% unobstructed rear view!
+                        doubleSided=not full_360_applied,
                         alphaMode="OPAQUE",
                     )
                     scene_parts["background"] = trimesh.Trimesh(
@@ -2435,7 +2631,7 @@ class MeshBuilder:
                     metallicFactor=0.0,
                     roughnessFactor=0.90,
                     doubleSided=True,
-                    alphaMode="BLEND" if mask_f is not None else "OPAQUE",
+                    alphaMode="OPAQUE" if use_layered_ldm else ("BLEND" if mask_f is not None else "OPAQUE"),
                 )
                 tex_mesh = trimesh.Trimesh(
                     vertices=vertices,
