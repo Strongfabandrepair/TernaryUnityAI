@@ -6,6 +6,7 @@ const state = {
   snipRegions: [],
   snipSmartSnap: true,
   quality: "balanced",
+  scenePreset: "auto",
   currentJob: null,
   jobs: [],
   ws: null,
@@ -485,6 +486,7 @@ async function refreshJobsList() {
 function gatherParams() {
   return {
     quality: state.quality,
+    scene_preset: state.scenePreset || "auto",
     routing_policy: $("routing-select").value,
     depth_scale: parseFloat($("depth-scale").value),
     discontinuity_threshold: parseFloat($("disc-threshold").value),
@@ -616,7 +618,8 @@ function displayJobResult(job) {
   const urls = job.urls || {};
   const files = job.files || {};
 
-  $("hud-job-badge").textContent = `${job.source_name} • ${job.execution_mode} (${Math.round(job.total_ms)} ms)`;
+  const sceneTag = job.detected_scene ? ` • ${job.detected_scene}` : "";
+  $("hud-job-badge").textContent = `${job.source_name} • ${job.execution_mode}${sceneTag} (${Math.round(job.total_ms)} ms)`;
   $("hud-mesh-stats").textContent =
     `Vertices: ${(job.vertex_count || 0).toLocaleString()} • Faces: ${(job.face_count || 0).toLocaleString()} • Culled: ${(job.culled_faces || 0).toLocaleString()}`;
 
@@ -640,8 +643,11 @@ function displayJobResult(job) {
   const failoverText = job.failover_triggered
     ? ` • FAILOVER: ${job.failover_reason}`
     : "";
-  $("tele-summary").textContent =
-    `Job ${job.job_id} completed in ${job.total_ms.toFixed(1)} ms across [${(job.nodes_used || []).join(", ")}] via ${job.execution_mode}${failoverText}`;
+  const routeText = job.routing_reason ? ` — ${job.routing_reason}` : "";
+  $("tele-summary").innerHTML = `
+    <div>Job <strong>${job.job_id}</strong> completed in <strong>${job.total_ms.toFixed(1)} ms</strong> across [${(job.nodes_used || []).join(", ")}] via <code>${job.execution_mode}</code>${failoverText}</div>
+    ${routeText ? `<div class="router-reason-pill">${job.detected_scene || "auto"} &rarr; ${job.depth_model || job.selected_engine || "auto"}${routeText}</div>` : ""}
+  `;
 
   const stagesEl = $("tele-stages");
   stagesEl.innerHTML = "";
@@ -734,12 +740,23 @@ function wireUI() {
     btn.addEventListener("click", () => activateTab(btn.dataset.tab));
   });
 
+  // Scene Mode segmented control (Smart AI Router)
+  document.querySelectorAll("#scene-segment .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#scene-segment .seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.scenePreset = btn.dataset.value;
+      window.dispatchEvent(new CustomEvent("ternary:segment-changed", { detail: { id: "scene-segment" } }));
+    });
+  });
+
   // Quality segmented control
   document.querySelectorAll("#quality-segment .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll("#quality-segment .seg-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.quality = btn.dataset.value;
+      window.dispatchEvent(new CustomEvent("ternary:segment-changed", { detail: { id: "quality-segment" } }));
     });
   });
 

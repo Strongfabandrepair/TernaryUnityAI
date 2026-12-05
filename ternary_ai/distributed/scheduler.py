@@ -139,6 +139,8 @@ class DistributedScheduler:
         registry: NodeRegistry,
         gpu_depth_estimator: Any | None = None,
         onnx_depth_estimator: Any | None = None,
+        moge2_estimator: Any | None = None,
+        gen3d_generator: Any | None = None,
         segmenter: Any | None = None,
         mesh_builder: Any | None = None,
         http_client: httpx.AsyncClient | None = None,
@@ -148,9 +150,13 @@ class DistributedScheduler:
         self.settings = settings
         self.registry = registry
         self._gpu_depth = gpu_depth_estimator
+        self._gpu_depth_injected = gpu_depth_estimator is not None
         self._onnx_depth = onnx_depth_estimator
+        self._moge2 = moge2_estimator
+        self._gen3d = gen3d_generator
         self._segmenter = segmenter
         self._mesh_builder = mesh_builder
+        self._mesh_builder_injected = mesh_builder is not None
         self._external_client = http_client is not None
         self._client = http_client
         self._event_callback = event_callback
@@ -165,8 +171,9 @@ class DistributedScheduler:
     def _ensure_client(self) -> httpx.AsyncClient:
         if self._client is None:
             timeout_s = float(getattr(self.settings, "edge_timeout_s", 2.0))
-            # Edge inference can take a few seconds on first run; connect timeout stays tight
-            read_timeout = max(15.0, timeout_s * 5.0)
+            # Cold DirectML shader compilation on microdesktop (Base ONNX + BiRefNet)
+            # can take ~15-30s on the first job, while connect timeout stays tight.
+            read_timeout = max(45.0, timeout_s * 15.0)
             # CRITICAL: trust_env=False so HTTP_PROXY never hijacks LAN/Tailscale RPC
             self._client = httpx.AsyncClient(
                 trust_env=False,
@@ -236,6 +243,66 @@ class DistributedScheduler:
 
             self._mesh_builder = MeshBuilder()
         return self._mesh_builder
+
+    def _get_moge2_estimator(self) -> Any:
+        if self._moge2 is None:
+            from ternary_ai.ai.moge_gpu import MoGe2Estimator
+
+            self._moge2 = MoGe2Estimator()
+        return self._moge2
+
+    def _get_gen3d_generator(self) -> Any:
+        if self._gen3d is None:
+            from ternary_ai.ai.gen3d_gpu import Hunyuan3DGenerator
+
+            self._gen3d = Hunyuan3DGenerator()
+        return self._gen3d
+
+    async def _run_moge2_depth(
+        self, rgb: np.ndarray
+    ) -> tuple[np.ndarray, float, str, str]:
+        primary_id = self.registry.primary_node_id
+        await self.registry.set_node_activity(primary_id, "MoGe-2 Metric 3D (CUDA)")
+        try:
+            async with self._gpu_lock:
+                t0 = time.perf_counter()
+                estimator = await asyncio.to_thread(self._get_moge2_estimator)
+                result = await asyncio.to_thread(estimator.estimate, rgb)
+                elapsed = (time.perf_counter() - t0) * 1000.0
+            self._last_estimated_fov_deg = getattr(result, "fov_deg", None)
+            depth, ms, backend, model_id = _normalize_depth_output(
+                result, "moge2-cuda", "Ruicheng/moge-2-vitl-normal"
+            )
+            return depth, (ms if ms > 0 else elapsed), backend, model_id
+        finally:
+            await self.registry.set_node_activity(primary_id, None)
+
+    async def _run_hunyuan3d_360(
+        self,
+        rgb: np.ndarray,
+        *,
+        alpha_mask: np.ndarray | None,
+        job_dir: Path,
+        job_id: str,
+        quality: str,
+        export_formats: tuple[str, ...],
+    ) -> Any:
+        primary_id = self.registry.primary_node_id
+        await self.registry.set_node_activity(primary_id, "Hunyuan3D-2mini 360° (CUDA)")
+        try:
+            async with self._gpu_lock:
+                gen = await asyncio.to_thread(self._get_gen3d_generator)
+                return await asyncio.to_thread(
+                    gen.generate,
+                    rgb,
+                    alpha_mask=alpha_mask,
+                    output_dir=job_dir,
+                    job_id=job_id,
+                    quality=quality,
+                    export_formats=export_formats,
+                )
+        finally:
+            await self.registry.set_node_activity(primary_id, None)
 
     def _store_job(self, job: ReconstructResponse) -> None:
         self._jobs[job.job_id] = job
@@ -314,6 +381,7 @@ class DistributedScheduler:
         self,
         image_bytes: bytes,
         *,
+        quality: str = "fast",
         ternary_compress: bool,
         ternary_ecc: bool,
     ) -> tuple[np.ndarray, float, str, str, TernaryCodecStats | None]:
@@ -323,7 +391,8 @@ class DistributedScheduler:
 
         client = self._ensure_client()
         edge_id = self.registry.edge_node_id
-        await self.registry.set_node_activity(edge_id, "ONNX Depth (Edge)")
+        edge_label = "ONNX Base Depth (Edge)" if quality == "balanced" else "ONNX Small Depth (Edge)"
+        await self.registry.set_node_activity(edge_id, edge_label)
         t0 = time.perf_counter()
         try:
             resp = await client.post(
@@ -331,6 +400,7 @@ class DistributedScheduler:
                 headers=self._edge_headers(),
                 files={"file": ("input.png", image_bytes, "image/png")},
                 data={
+                    "quality": quality,
                     "ternary_compress": "true" if ternary_compress else "false",
                     "ternary_ecc": "true" if ternary_ecc else "false",
                 },
@@ -471,6 +541,9 @@ class DistributedScheduler:
         edge_neural_matte: np.ndarray | None = None
         seg_backend: str | None = None
         execution_mode = "local_gpu"
+        detected_scene = "general"
+        selected_engine = ""
+        routing_reason: str | None = None
         self._last_estimated_fov_deg = None
 
         try:
@@ -479,7 +552,177 @@ class DistributedScheduler:
             primary_id = self.registry.primary_node_id
             edge_id = self.registry.edge_node_id
 
+            # Task-aware automatic scene & SOTA model router
+            from ternary_ai.ai.gen3d_gpu import is_hunyuan3d_available
+            from ternary_ai.ai.moge_gpu import is_moge2_available
+            from ternary_ai.ai.scene_router import decide_model_routing
+
+            moge_ok = (self._moge2 is not None) or (not self._gpu_depth_injected and is_moge2_available())
+            gen3d_ok = (self._gen3d is not None) or (
+                not self._mesh_builder_injected and not self._gpu_depth_injected and is_hunyuan3d_available()
+            )
+            decision = await asyncio.to_thread(
+                decide_model_routing,
+                rgb,
+                scene_preset=req.scene_preset,
+                quality=req.quality,
+                routing_policy=req.routing_policy,
+                isolate_foreground=req.isolate_foreground,
+                full_360=req.full_360,
+                has_snips=bool(req.snip_regions),
+                edge_healthy=edge_ready,
+                moge2_available=moge_ok,
+                gen3d_available=gen3d_ok,
+                depth_pro_available=(not self._gpu_depth_injected) or req.quality == "ultra",
+                primary_node_id=primary_id,
+                edge_node_id=edge_id,
+            )
+            detected_scene = decision.detected_scene
+            selected_engine = decision.engine
+            routing_reason = decision.reason
+
             policy = req.routing_policy
+
+            # True Generative Full-360° Object Path (Hunyuan3D-2mini Turbo on RTX 5070
+            # + parallel/pre-stage BiRefNet cutout on microdesktop)
+            if selected_engine == "hunyuan3d_360":
+                try:
+                    # Step 1: Isolate subject with microdesktop BiRefNet (or local fallback)
+                    if edge_ready and policy == "auto":
+                        try:
+                            e_mask, s_ms, seg_backend = await self._run_edge_segment(image_bytes)
+                            nodes_used.append(edge_id)
+                            stages.append(
+                                StageExecution(
+                                    stage="foreground_segmentation",
+                                    node_id=edge_id,
+                                    backend=seg_backend,
+                                    duration_ms=round(s_ms, 2),
+                                    detail="edge BiRefNet cutout for 360° gen",
+                                )
+                            )
+                            if "fallback" not in seg_backend.lower():
+                                alpha_mask = e_mask
+                        except Exception:
+                            alpha_mask = None
+                    if alpha_mask is None:
+                        alpha_mask, s_ms, seg_backend = await self._run_local_segment(rgb)
+                        stages.append(
+                            StageExecution(
+                                stage="foreground_segmentation",
+                                node_id=primary_id,
+                                backend=seg_backend,
+                                duration_ms=round(s_ms, 2),
+                                detail="local cutout for 360° gen",
+                            )
+                        )
+
+                    # Apply optional Snipping Tool refinement on top of cutout
+                    if req.snip_regions:
+                        t_snip = time.perf_counter()
+                        from ternary_ai.ai.snip_selector import refine_snip_selection
+
+                        snip_alpha, snip_backend = await asyncio.to_thread(
+                            refine_snip_selection,
+                            rgb,
+                            req.snip_regions,
+                            neural_matte=alpha_mask,
+                            depth=None,
+                            smart_snap=req.snip_smart_snap,
+                        )
+                        if float((snip_alpha >= 0.45).mean()) >= 0.002:
+                            alpha_mask = snip_alpha
+                            seg_backend = snip_backend
+                            stages.append(
+                                StageExecution(
+                                    stage="snip_selection",
+                                    node_id=primary_id,
+                                    backend=snip_backend,
+                                    duration_ms=round((time.perf_counter() - t_snip) * 1000.0, 2),
+                                    detail=f"{len(req.snip_regions)} region(s) for 360° gen",
+                                )
+                            )
+
+                    # Step 2: Synthesize watertight 360° mesh with Hunyuan3D-2mini Turbo
+                    job_dir = self.get_job_dir(jid)
+                    job_dir.mkdir(parents=True, exist_ok=True)
+                    gen_res = await self._run_hunyuan3d_360(
+                        rgb,
+                        alpha_mask=alpha_mask,
+                        job_dir=job_dir,
+                        job_id=jid,
+                        quality=req.quality,
+                        export_formats=tuple(req.export_formats),
+                    )
+                    if primary_id not in nodes_used:
+                        nodes_used.append(primary_id)
+                    self.registry.record_job_completion(primary_id, gen_res.inference_ms)
+                    execution_mode = "distributed_360_gen" if edge_id in nodes_used else "local_360_gen"
+                    stages.append(
+                        StageExecution(
+                            stage="generative_360_mesh",
+                            node_id=primary_id,
+                            backend=gen_res.geometry_backend,
+                            duration_ms=round(gen_res.inference_ms, 2),
+                            detail=gen_res.model_id,
+                        )
+                    )
+                    files, v_count, f_count, c_faces = _extract_mesh_files(gen_res, job_dir)
+                    urls = {k: f"/api/v1/jobs/{jid}/files/{fname}" for k, fname in files.items()}
+                    total_ms = (time.perf_counter() - t_start) * 1000.0
+                    completed = ReconstructResponse(
+                        job_id=jid,
+                        status="completed",
+                        created_at=job.created_at,
+                        completed_at=utc_now_iso(),
+                        source_name=source_name,
+                        quality=req.quality,
+                        scene_preset=req.scene_preset,
+                        detected_scene=detected_scene,
+                        selected_engine="hunyuan3d_360",
+                        routing_reason=routing_reason,
+                        routing_policy=req.routing_policy,
+                        execution_mode=execution_mode,
+                        nodes_used=nodes_used,
+                        total_ms=round(total_ms, 2),
+                        stages=stages,
+                        vertex_count=v_count,
+                        face_count=f_count,
+                        culled_faces=c_faces,
+                        camera_z=gen_res.camera_z,
+                        fov_deg=req.fov_deg,
+                        geometry_backend=gen_res.geometry_backend,
+                        full_360=True,
+                        oblique_synthesis=True,
+                        snip_region_count=len(req.snip_regions),
+                        depth_backend=gen_res.geometry_backend,
+                        depth_model=gen_res.model_id,
+                        segmentation_backend=seg_backend,
+                        files=files,
+                        urls=urls,
+                    )
+                    self._store_job(completed)
+                    self.total_jobs_completed += 1
+                    await self._emit(
+                        JobEvent(event="job_completed", job_id=jid, payload=completed.model_dump())
+                    )
+                    return completed
+                except Exception as gen_exc:
+                    # Seamless fallback to Depth Pro + Two-Layer LDM 360° if generative 360° fails
+                    failover_triggered = True
+                    failover_reason = f"Hunyuan3D-2mini fallback ({gen_exc}); using Depth Pro 360°"
+                    selected_engine = "depth_pro"
+                    routing_reason = f"{routing_reason} (fallback to Depth Pro)"
+
+            async def _run_primary_best_depth() -> tuple[np.ndarray, float, str, str]:
+                if selected_engine == "moge2":
+                    try:
+                        return await self._run_moge2_depth(rgb)
+                    except Exception:
+                        return await self._run_local_gpu_depth(rgb, "ultra" if req.quality == "ultra" else "high")
+                if selected_engine == "depth_pro":
+                    return await self._run_local_gpu_depth(rgb, "ultra")
+                return await self._run_local_gpu_depth(rgb, req.quality)
 
             if policy == "local_cpu":
                 execution_mode = "local_cpu"
@@ -510,9 +753,7 @@ class DistributedScheduler:
 
             elif policy == "local_gpu":
                 execution_mode = "local_gpu"
-                depth, d_ms, d_backend, d_model = await self._run_local_gpu_depth(
-                    rgb, req.quality
-                )
+                depth, d_ms, d_backend, d_model = await _run_primary_best_depth()
                 nodes_used.append(primary_id)
                 self.registry.record_job_completion(primary_id, d_ms)
                 stages.append(
@@ -537,7 +778,11 @@ class DistributedScheduler:
                         )
                     )
 
-            elif policy == "prefer_edge" or (policy == "auto" and req.quality in ("fast", "balanced")):
+            elif policy == "prefer_edge" or (
+                policy == "auto"
+                and req.quality in ("fast", "balanced")
+                and selected_engine in ("edge_onnx_small", "edge_onnx_base")
+            ):
                 # Prioritize microdesktop offload for Fast & Balanced tiers (frees cyberpowerpc
                 # RTX 5070 for user multitasking!) with automatic zero-error circuit-breaker failover.
                 if edge_ready:
@@ -552,6 +797,7 @@ class DistributedScheduler:
                             (depth_out, seg_out) = await asyncio.gather(
                                 self._run_edge_depth(
                                     image_bytes,
+                                    quality=req.quality,
                                     ternary_compress=req.ternary_compress,
                                     ternary_ecc=req.ternary_ecc,
                                 ),
@@ -593,6 +839,7 @@ class DistributedScheduler:
                             depth, d_ms, d_backend, d_model, codec_stats = (
                                 await self._run_edge_depth(
                                     image_bytes,
+                                    quality=req.quality,
                                     ternary_compress=req.ternary_compress,
                                     ternary_ecc=req.ternary_ecc,
                                 )
@@ -684,7 +931,7 @@ class DistributedScheduler:
                             return None
 
                     depth_out, edge_seg_out = await asyncio.gather(
-                        self._run_local_gpu_depth(rgb, req.quality),
+                        _run_primary_best_depth(),
                         _edge_assist(),
                     )
                     depth, d_ms, d_backend, d_model = depth_out
@@ -754,9 +1001,7 @@ class DistributedScheduler:
                         )
                 else:
                     execution_mode = "local_gpu"
-                    depth, d_ms, d_backend, d_model = await self._run_local_gpu_depth(
-                        rgb, req.quality
-                    )
+                    depth, d_ms, d_backend, d_model = await _run_primary_best_depth()
                     nodes_used.append(primary_id)
                     self.registry.record_job_completion(primary_id, d_ms)
                     stages.append(
@@ -963,6 +1208,10 @@ class DistributedScheduler:
                 completed_at=utc_now_iso(),
                 source_name=source_name,
                 quality=req.quality,
+                scene_preset=req.scene_preset,
+                detected_scene=detected_scene,
+                selected_engine=selected_engine,
+                routing_reason=routing_reason,
                 routing_policy=req.routing_policy,
                 execution_mode=execution_mode,
                 nodes_used=nodes_used,
@@ -1007,6 +1256,10 @@ class DistributedScheduler:
                 completed_at=utc_now_iso(),
                 source_name=source_name,
                 quality=req.quality,
+                scene_preset=req.scene_preset,
+                detected_scene=detected_scene,
+                selected_engine=selected_engine,
+                routing_reason=routing_reason,
                 routing_policy=req.routing_policy,
                 execution_mode=execution_mode,
                 nodes_used=nodes_used,

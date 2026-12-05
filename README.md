@@ -8,13 +8,13 @@
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX%20Runtime-VitisAI%20%7C%20DirectML-005CED?style=for-the-badge&logo=onnx&logoColor=white" alt="ONNX Runtime" /></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-Web%20Studio%20%26%20WS-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
   <a href="UnityProject/README.md"><img src="https://img.shields.io/badge/Unity%20URP-2022.3%20LTS%20%7C%20Unity%206%20%7C%20Quest%203-000000?style=for-the-badge&logo=unity&logoColor=white" alt="Unity URP Quest 3" /></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/Tests-80%2F80%20Passed-4EA87E?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 80/80 Passed" /></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/Tests-82%2F82%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 82/82 Passed" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-D8A456?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
 ---
 
-# TernaryUnityAI v2.2
+# TernaryUnityAI v2.3
 
 **Turn any 2D photo or concept art into a clean, PBR-textured 3D mesh (`.glb`, `.obj`, `.ply`) in milliseconds—ready for the browser, Unity URP, and Meta Quest 3—powered by a Balanced Ternary (`{-1, 0, +1}`) core and a self-healing GPU + Edge NPU cluster.**
 
@@ -47,11 +47,11 @@ Most monocular 2D-to-3D scripts produce torn "rubber-sheet" geometry, lock you i
 
 | Pillar | What You Get in v2.0 |
 | :--- | :--- |
-| **Neural Depth, Matting & Inpainting** | **Apple Depth Pro** (`apple/DepthPro-hf`, `ultra` tier — high-res metric depth + auto camera FOV + razor-sharp hair/object edges) and Depth Anything V2 Small/Base/Large (PyTorch CUDA 12.8 BF16/FP16 with TorchVision `use_fast=True` preprocessing on RTX 5070 `sm_120`), ONNX FP16/FP32/INT8 (`VitisAI NPU → DirectML iGPU → CPU`), **`BiRefNet ONNX FP16`** offloaded to `microdesktop` DirectML iGPU + cached **`RMBG-1.4`** CUDA matting & **`Big-LaMa`** CUDA background inpainting. |
+| **Task-Aware Multi-Model AI Stack** | **Smart Scene Router** (`ternary_ai/ai/scene_router.py`) selects the optimal SOTA engine per photo across both devices: **Apple Depth Pro** (`apple/DepthPro-hf`, 1536px metric depth + auto FOV + sharp hair/glasses for portraits & `ultra`), **Microsoft MoGe-2** (`Ruicheng/moge-2-vitl-normal`, metric 3D point maps + direct neural surface normals + exact camera intrinsics for landscapes/architecture), **Tencent Hunyuan3D-2mini Turbo** (`tencent/Hunyuan3D-2mini`, true watertight generative 360° meshes for isolated/snipped props), **Depth Anything V2 Small/Base/Large** (CUDA 12.8 BF16 with `use_fast=True`), and **`microdesktop` DirectML ONNX offload** (`Depth-V2-Base ONNX FP16` for Balanced, `Small ONNX FP16` for Fast, and `BiRefNet ONNX FP16` matting) so `cyberpowerpc` stays free while multitasking. |
 | **Balanced Ternary Core** | Complete `TernaryCore` (`Trit`, `Tryte`, `Word`, `TernaryALU`, 30-opcode `TernaryVM`, GF(3) SECDED `TernaryECCMemory`), BitNet b1.58-style 5-trit/byte depth codec (**~20× compression**), and `{-1, 0, +1}` discontinuity mask classifier. |
 | **Distributed Self-Healing Cluster** | Dual-endpoint LAN → Tailscale MagicDNS discovery, proxy-safe RPC (`trust_env=False`), 3-state circuit breaker failover, parallel `high`-tier execution (GPU depth + Edge matting simultaneously), and work-stealing batch fanout. |
 | **Seamless Two-Layer LDM Builder** | True `1/Z` inverse-depth projection, quality-adaptive grids (`256`/`384`/`512`), RANSAC planar background fitting, Screened Poisson harmonic dome inflation, 2D isotropic face smoothing, native-resolution 2-primitive `.glb` export (plus `.obj`+`.mtl` and `.ply`), and denoised PBR Normal/AO/Roughness maps. |
-| **Plain-English Web Studio (`/`)** | **Precision Industrial Atelier** dark workspace (anodized graphite + brushed optical brass + studio sage, custom SVG button & hardware emblems, art-directed 3D turntable stage, tactile micro-animations), live 2s WebSocket telemetry, **Interactive Snipping Tool** (Box / Lasso / Brush, `+ Keep` / `− Cut Out`, Smart AI Snap preview), **Quick Use-Case Presets**, `?` help popovers, searchable **Settings Guide**, and Three.js PBR viewport respecting GLB backface culling for unobstructed 360° orbits. |
+| **Plain-English Web Studio (`/`)** | **Obsidian-Aurora Pro Studio UI** (cool obsidian slate `#07090F` with electric cyan, radiant violet, and luminous emerald accents, `Space Grotesk` + `Plus Jakarta Sans` + `JetBrains Mono` typography), **spring-physics animated `?` help popovers** with staggered reveal, **scroll-progress bars** & **scroll-spy Settings Guide drawer**, **scroll-reveal cards**, **cursor-tracked specular spotlight hover**, **gliding segmented pills**, live `WORKING` pulse + offloaded job/latency telemetry, **Scene Mode** router selector, **Interactive Snipping Tool**, and Three.js PBR viewport. |
 | **Unity URP & Meta Quest 3** | Unity 2022.3 LTS / Unity 6 client with async `glTFast` `.glb` streaming, Single-Pass Instanced VR `HolographicURP` & `ToonURP` HLSL shaders, OpenXR Hand Tracking (`QuestXRController`), VR-safe `DepthAnimator`, and zero-GC `ClusterHudOverlay`. |
 
 ---
@@ -87,10 +87,15 @@ All numbers below were measured live on **1024×768** scenes across `cyberpowerp
 
 ---
 
-## v2.1 – v2.2 Spatial Reconstruction, Snipping Tool & Hardware Upgrades
+## v2.1 – v2.3 Spatial Reconstruction, Multi-Model SOTA Router & Studio Upgrades
 
-All major pipeline, UI, and edge-service upgrades are verified end-to-end (**80/80 pytest passing**):
+All major pipeline, multi-model routing, UI, and edge-service upgrades are verified end-to-end (**82/82 pytest passing**):
 
+0. **Task-Aware Multi-Model SOTA Router & Edge-First Multitasking Offload (`scene_router.py`, `moge_gpu.py`, `gen3d_gpu.py`, `depth_gpu.py`, `edge_server.py`)**:
+   - **Portraits / Ultra** → **Apple Depth Pro (`apple/DepthPro-hf`)** on RTX 5070 (`use_fast=True` `DepthProImageProcessorFast`, 1536×1536 metric depth + auto camera FOV) + parallel **`BiRefNet ONNX FP16`** matting on `microdesktop`.
+   - **Landscapes / Architecture / Interiors** → **Microsoft MoGe-2 (`Ruicheng/moge-2-vitl-normal`)** on RTX 5070 (metric 3D point maps + direct neural surface normals + exact camera intrinsics).
+   - **Isolated / Snipped Full-360° Objects** → **`microdesktop` BiRefNet ONNX** cutout + **Tencent Hunyuan3D-2mini Turbo (`tencent/Hunyuan3D-2mini`)** on RTX 5070 (~5 GB VRAM FP16) for true watertight 360° mesh synthesis with photo-projected front/rear albedo blending.
+   - **Fast & Balanced Multitasking (`auto` mode)** → Prioritizes **`microdesktop` Beelink SER9 Radeon 890M DirectML** (`Depth-V2-Base ONNX FP16` for Balanced, `Small ONNX FP16` for Fast, plus `BiRefNet ONNX FP16`), keeping `cyberpowerpc`'s RTX 5070 free while you multitask, with instant WebSocket `WORKING` pulse and offloaded job/latency counters.
 1. **Interactive Photo Snipping & Multi-Item Isolation Tool (`ternary_ai/ai/snip_selector.py`, `static/snip-tool.js`)**: Draw **Rectangle Boxes (`B`)**, **Freeform Lassos (`L`)**, or **Brush Strokes (`P`)** directly on any uploaded photo or sample in **`+ Keep Item`** or **`− Cut Out`** mode. **Smart AI Snap** combines cached CUDA `RMBG-1.4` for primary subjects with fast OpenCV GrabCut + depth pruning for arbitrary mid-ground/background objects, includes an instant dimmed-background **Preview Cutout** (`/api/v1/snip/preview`), and isolates single or multiple user-snipped objects cleanly into standalone 3D / 360° meshes or Two-Layer LDM layers.
 2. **Real-Photograph Discontinuity Purification & Unobstructed 360° Orbits (`mesh_builder.py`, `head_3dmm_360.py`, `scheduler.py`)**:
    - **Depth-verified hole preservation & tendril pruning**: Keeps genuine background through-holes (e.g., hair/ponytail gaps, arm loops, lawn-chair webbing slots) open while still filling foreground matte dropouts, prunes thin recessed clutter tendrils sticking off limbs/hips, and runs per-component rim depth stabilization.
@@ -98,7 +103,7 @@ All major pipeline, UI, and edge-service upgrades are verified end-to-end (**80/
 3. **Foreshortened Oblique Stretching Mitigation (`oblique_synthesis=True`, `ternary_ai/ai/head_3dmm_360.py`)**: Fits a parametric 3DMM cranial pose (yaw, center, semi-axes, mid-sagittal symmetry plane), gently regularizes turned-away cheek geometry, equalizes horizontal 3D arc-length UVs (reducing oblique UV stretch by 17–26%), and synthesizes illumination-matched grazing cheek/temple skin micro-texture with strict facial-landmark exclusion.
 4. **Sub-1s GPU-Accelerated Two-Layer LDM Pipeline (`ternary_ai/ai/gpu_geometry.py`)**: Zero-sync 2-level coarse-to-fine CUDA PCG Screened Poisson, GPU harmonic Laplace interpolation, GPU batched RANSAC plane & line fitting, constant-time CUDA Bilateral Grid filtering, CUDA Taubin smoothing & normals, and fixed-shape 512² Big-LaMa CUDA inpainting—cutting warm 384-grid Two-Layer LDM builds from `6.5–8.2 s` down to **~923 ms** (**~613 ms** GLB-only) on RTX 5070.
 5. **Native AMD XDNA 2 VitisAI NPU Profiles & NSSM Auto-Starting Edge Service (`ternary_ai/ai/xdna2_npu.py`, `deployment/install_edge_nssm_service.ps1`)**: Four named quantization profiles (`xdna2_int8_a16w8`, `xdna2_int8_a8w8`, `xdna2_bf16`, `fp16_dml`), automated VAIP config & Quark/ORT QDQ CLI (`ternary-ai quantize-npu`), `/api/v1/npu/profiles`, and an idempotent NSSM Windows service installer (`TernaryUnityAI-Edge`) with crash auto-restart and 10 MB log rotation.
-6. **Precision Industrial Atelier Web Studio UI**: Redesigned non-blue anodized graphite, optical brass, and studio sage workspace with `Bricolage Grotesque` + `Public Sans` + `JetBrains Mono` typography, authored SVG icons & GPU/NPU hardware emblems on buttons/cards, an art-directed 3D turntable stage visual (`viewport-stage.png`), and tactile mechanical micro-animations honoring `prefers-reduced-motion`.
+6. **Obsidian-Aurora Pro Web Studio UI**: Multi-accent obsidian slate (`#07090F`) + electric cyan, radiant violet, and emerald workspace (`Space Grotesk` + `Plus Jakarta Sans` + `JetBrains Mono`), spring-physics `?` popovers with staggered bullet reveals, top & drawer scroll-progress bars, scroll-spy section jump pills, `IntersectionObserver` scroll-reveal cards, cursor-tracked specular spotlight hover, and gliding segmented indicator pills honoring `prefers-reduced-motion`.
 
 ---
 
@@ -108,7 +113,7 @@ Because TernaryUnityAI reconstructs 3D geometry from a **single monocular 2D pho
 
 | Area | Current Behavior / Limitation | Best Practice & Planned Direction |
 | :--- | :--- | :--- |
-| **360° Rear-Side Hallucination** | The back shell (`full_360=True`) is synthesized via anatomical/harmonic depth priors and row-banded rear texture continuation—unseen rear details (back prints, complex rear hairstyles, occluded objects behind a subject) cannot be observed from one front photo. | Best for smooth 360° turntables, VR props, and portraits. Optional generative multi-view diffusion (e.g., Zero123++ / SV3D) is planned as an offline high-cost stage. |
+| **360° Rear-Side Hallucination** | For isolated single objects & snipped props (`scene_preset="object_360"` or `full_360=True` + cutout), **Hunyuan3D-2mini Turbo** generates true watertight 360° geometry with front-photo projection + smooth harmonic rear color wrap; full-scene portraits use 3DMM/harmonic rear shells. Unseen back-side markings (e.g., text on the back of a shirt) are still inferred rather than observed. | Use **Isolated 3D Prop** (`object_360`) or snip a single object for true generative 360° geometry, and **Natural Portrait** for full-scene portraits. |
 | **Cluttered High-Angle Outdoor Scenes & Fine Transparency** | Semi-transparent glass, chain-link fences, backlit wispy hair, or tightly overlapping limbs/furniture at extreme `±75°–90°` grazing silhouettes can still show minor monocular depth roll-off. | Use the **Snipping Tool** (`+ Keep Item` / `− Cut Out`) with **Isolated 3D Prop** + **Full 360°** for the cleanest standalone 360° orbit on busy photographs. |
 | **Planar Background Layer (Layer A)** | Full-scene Two-Layer LDM models the background sheet using 1–2 GPU RANSAC planes; multi-object outdoor terrain left outside the foreground mask flattens toward the dominant ground/wall plane. | Snip additional foreground/mid-ground objects into Layer B with **Keep Item**, or switch to **Isolated 3D Prop** when only the subject is needed. |
 | **Native AMD XDNA 2 NPU Runtime** | On `microdesktop` (Beelink SER9), the edge worker runs out of the box on the Radeon 890M iGPU via `DmlExecutionProvider` (`~68 ms`) until AMD's proprietary Ryzen AI VitisAI wheel & `.xclbin` firmware are installed. | `VitisAIExecutionProvider` is wired first in the provider cascade and activates automatically when the Ryzen AI runtime is present. |

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 
 from ternary_ai.config import ClusterSettings, load_settings
 

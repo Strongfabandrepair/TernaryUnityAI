@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TernaryUnityAI v2.2 Studio — Precision 2D-to-3D Spatial Atelier</title>
-  <meta name="description" content="Distributed 2D-to-3D Spatial AI Studio powered by RTX 5070 GPU, AMD Ryzen AI NPU, and Balanced Ternary Core." />
+  <title>TernaryUnityAI v2.3 Studio — Distributed 2D-to-3D Spatial AI</title>
+  <meta name="description" content="Distributed 2D-to-3D Spatial AI Studio powered by RTX 5070 GPU, AMD Ryzen AI NPU, Depth Pro, MoGe-2, Hunyuan3D-2mini, and Balanced Ternary Core." />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500;600&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
   <script type="importmap">
     {
@@ -25,9 +25,11 @@
   <div class="bg-grid" aria-hidden="true"></div>
   <div class="bg-glow bg-glow-cyan" aria-hidden="true"></div>
   <div class="bg-glow bg-glow-violet" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-emerald" aria-hidden="true"></div>
 
   <!-- Top Studio Navigation -->
-  <header class="topbar glass">
+  <header class="topbar glass" id="studio-topbar">
+    <div id="page-scroll-progress" class="scroll-progress-bar" aria-hidden="true"></div>
     <div class="brand">
       <img
         src="/static/logo.svg"
@@ -39,9 +41,9 @@
       <div>
         <div class="brand-title">
           <span>TernaryUnityAI</span>
-          <span class="version-badge">v2.2 Studio</span>
+          <span class="version-badge">v2.3 Studio</span>
         </div>
-        <div class="brand-sub">Precision 2D-to-3D Spatial Atelier &bull; RTX GPU + Edge NPU + Balanced Ternary</div>
+        <div class="brand-sub">Multi-Model 2D-to-3D Studio &bull; Depth Pro + MoGe-2 + Hunyuan3D + Edge NPU</div>
       </div>
     </div>
 
@@ -355,6 +357,21 @@
           <div class="control-hint preset-status-hint" id="preset-status-hint">
             Pick a preset above to auto-tune every slider for your photo type.
           </div>
+        </div>
+
+        <!-- Task-Aware Scene Mode (Auto Model Router) -->
+        <div class="control-group">
+          <div class="control-label-row">
+            <label class="control-label">Scene Mode (Smart AI Router)</label>
+            <button type="button" class="help-btn" data-help="scene_preset" aria-label="Explain Scene Mode Smart AI Router" title="How does Scene Mode choose the best AI model?">?</button>
+          </div>
+          <div class="segmented" id="scene-segment">
+            <button type="button" class="seg-btn active" data-value="auto" title="Automatically detects Portraits (Depth Pro), Landscapes (MoGe-2), 360° Props (Hunyuan3D-2mini), or Edge Offload">Auto</button>
+            <button type="button" class="seg-btn" data-value="portrait" title="Faces &amp; people — Apple Depth Pro 1536px metric depth + BiRefNet hair matting">Portrait</button>
+            <button type="button" class="seg-btn" data-value="landscape" title="Rooms, architecture &amp; outdoors — Microsoft MoGe-2 metric 3D + surface normals + exact camera FOV">Landscape</button>
+            <button type="button" class="seg-btn" data-value="object_360" title="Isolated objects &amp; snipped props — Tencent Hunyuan3D-2mini Turbo true watertight 360° mesh">360&deg; Prop</button>
+          </div>
+          <div class="control-hint" id="hint-scene">Auto-picks the best SOTA model per photo: MoGe-2 for landscapes, Depth Pro for portraits, Hunyuan3D-2mini for 360&deg; props, or Beelink SER9 for Balanced multitasking.</div>
         </div>
 
         <!-- Quality Tier -->
@@ -749,7 +766,8 @@
   </main>
 
   <!-- Floating Contextual Help Popover (managed by settings-guide.js) -->
-  <div id="help-popover" class="help-popover glass" role="dialog" aria-modal="false" aria-labelledby="help-popover-title" hidden>
+  <div id="help-popover" class="help-popover glass spotlight-surface" role="dialog" aria-modal="false" aria-labelledby="help-popover-title" hidden>
+    <div class="popover-ribbon" aria-hidden="true"></div>
     <div class="help-popover-head">
       <div class="help-popover-title-wrap">
         <span class="help-popover-badge" id="help-popover-badge">Setting</span>
@@ -769,6 +787,7 @@
   <!-- Slide-Over Settings Guide Drawer (managed by settings-guide.js) -->
   <div id="guide-backdrop" class="guide-backdrop" hidden></div>
   <aside id="guide-drawer" class="guide-drawer glass" role="dialog" aria-modal="true" aria-labelledby="guide-drawer-title" hidden>
+    <div id="guide-scroll-progress" class="scroll-progress-bar guide-scroll-progress" aria-hidden="true"></div>
     <div class="guide-drawer-header">
       <div>
         <div class="guide-drawer-eyebrow">Plain-English Studio Reference</div>
@@ -782,9 +801,10 @@
         type="search"
         id="guide-search"
         class="guide-search-input"
-        placeholder="Filter settings (e.g. portrait, Quest 3, holes, GLB, NPU)..."
+        placeholder="Filter settings (e.g. MoGe-2, Depth Pro, 360, Quest 3, NPU)..."
         autocomplete="off"
       />
+      <nav class="guide-nav-pills" id="guide-nav-pills" aria-label="Guide sections"></nav>
     </div>
 
     <div class="guide-drawer-body" id="guide-drawer-body">

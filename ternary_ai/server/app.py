@@ -219,9 +219,9 @@ def create_app(
                 await node_registry.stop()
 
     app = FastAPI(
-        title="TernaryUnityAI v2.2 Studio",
-        description="Distributed 2D-to-3D Spatial AI Atelier (RTX 5070 + Ryzen AI NPU + Balanced Ternary Core)",
-        version="2.2.0",
+        title="TernaryUnityAI v2.3 Studio",
+        description="Distributed Multi-Model 2D-to-3D Spatial AI Studio (Depth Pro + MoGe-2 + Hunyuan3D-2mini + Ryzen AI NPU)",
+        version="2.3.0",
         lifespan=lifespan,
     )
 
@@ -277,7 +277,7 @@ def create_app(
         return {
             "status": "ok",
             "service": "TernaryUnityAI",
-            "version": "2.2.0",
+            "version": "2.3.0",
             "primary_node": snap.primary_node_id,
             "edge_available": snap.edge_available,
             "zmq_enabled": bool(zmq_bridge and zmq_bridge.is_running),
@@ -330,6 +330,7 @@ def create_app(
     async def api_reconstruct(
         file: UploadFile = File(...),
         quality: str = Form(default="balanced"),
+        scene_preset: str = Form(default="auto"),
         routing_policy: str = Form(default="auto"),
         depth_scale: float = Form(default=1.0),
         fov_deg: float = Form(default=55.0),
@@ -358,6 +359,7 @@ def create_app(
                 raise HTTPException(status_code=400, detail=f"Invalid snip_regions JSON: {exc}") from exc
         req = ReconstructRequest(
             quality=quality,  # type: ignore[arg-type]
+            scene_preset=scene_preset,  # type: ignore[arg-type]
             routing_policy=routing_policy,  # type: ignore[arg-type]
             depth_scale=depth_scale,
             fov_deg=fov_deg,
@@ -413,6 +415,7 @@ def create_app(
     async def api_batch(
         files: list[UploadFile] = File(...),
         quality: str = Form(default="fast"),
+        scene_preset: str = Form(default="auto"),
         routing_policy: str = Form(default="auto"),
         depth_scale: float = Form(default=1.0),
         discontinuity_threshold: float = Form(default=0.08),
@@ -431,6 +434,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="All uploaded files were empty")
         req = ReconstructRequest(
             quality=quality,  # type: ignore[arg-type]
+            scene_preset=scene_preset,  # type: ignore[arg-type]
             routing_policy=routing_policy,  # type: ignore[arg-type]
             depth_scale=depth_scale,
             discontinuity_threshold=discontinuity_threshold,

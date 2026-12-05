@@ -235,8 +235,19 @@ class GPUDepthEstimator:
         model_key = QUALITY_TO_HF_MODEL[tier]
         spec = get_model_spec(model_key)
         cached = resolve_cached_model_path(model_key, self.models_dir)
-        source = str(cached) if cached is not None else spec.repo_id
-        return source, spec.repo_id
+        if cached is not None:
+            return str(cached), spec.repo_id
+        # Also check the standard Hugging Face Hub cache so models downloaded via
+        # huggingface-cli / snapshot_download load immediately with zero duplicate downloads.
+        try:
+            from huggingface_hub import snapshot_download
+
+            hf_snap = snapshot_download(spec.repo_id, local_files_only=True)
+            if hf_snap and Path(hf_snap).is_dir():
+                return str(hf_snap), spec.repo_id
+        except Exception:
+            pass
+        return spec.repo_id, spec.repo_id
 
     def _ensure_loaded(self, quality: str) -> None:
         tier = quality.lower()

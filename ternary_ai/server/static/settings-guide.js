@@ -12,8 +12,9 @@ export const USE_CASE_PRESETS = {
     name: "Natural Portrait",
     badge: "Portrait",
     shortSummary: "Best for faces, headshots, and people — true-to-life 3D volume with seamless background.",
-    statusHint: "Portrait mode: High quality, calibrated 1.0× depth relief, and seamless layered mesh.",
+    statusHint: "Portrait mode: Apple Depth Pro + Beelink BiRefNet hair matting, calibrated 1.0× relief.",
     values: {
+      scenePreset: "portrait",
       quality: "high",
       routing: "auto",
       depthScale: 1.0,
@@ -28,11 +29,12 @@ export const USE_CASE_PRESETS = {
   scene: {
     id: "scene",
     name: "Room / Landscape",
-    badge: "Scene",
-    shortSummary: "Best for full rooms, architecture, and outdoor views with clear perspective depth.",
-    statusHint: "Room / Landscape mode: Balanced detail with natural 1.25× scenery depth and smooth walls.",
+    badge: "Landscape",
+    shortSummary: "Best for full rooms, architecture, and outdoor views — uses Microsoft MoGe-2 metric 3D + surface normals.",
+    statusHint: "Room / Landscape mode: Microsoft MoGe-2 metric 3D + native normals + exact camera FOV.",
     values: {
-      quality: "balanced",
+      scenePreset: "landscape",
+      quality: "high",
       routing: "auto",
       depthScale: 1.25,
       discThreshold: 0.14,
@@ -46,11 +48,12 @@ export const USE_CASE_PRESETS = {
   prop: {
     id: "prop",
     name: "Isolated 3D Prop",
-    badge: "3D Prop",
-    shortSummary: "Best for products, sculptures, or VR props — removes the background cleanly.",
-    statusHint: "Isolated Prop mode: Cuts away the background so you get a standalone 3D cutout.",
+    badge: "360° Prop",
+    shortSummary: "Best for products, sculptures, or snipped items — runs Hunyuan3D-2mini Turbo true watertight 360° mesh.",
+    statusHint: "Isolated 360° Prop mode: BiRefNet cutout on microdesktop + Hunyuan3D-2mini Turbo 360° mesh on RTX 5070.",
     values: {
-      quality: "balanced",
+      scenePreset: "object_360",
+      quality: "high",
       routing: "auto",
       depthScale: 1.05,
       discThreshold: 0.06,
@@ -65,9 +68,10 @@ export const USE_CASE_PRESETS = {
     id: "draft",
     name: "Quick Draft",
     badge: "Fast Draft",
-    shortSummary: "Best for rapid testing, camera framing, and instant previews (~0.5–1\u00a0s).",
-    statusHint: "Quick Draft mode: Fastest lightweight depth + mesh pass for rapid experimenting.",
+    shortSummary: "Best for rapid testing, camera framing, and instant previews (~0.5–1\u00a0s) offloaded to Beelink SER9.",
+    statusHint: "Quick Draft mode: 100% offloaded to microdesktop DirectML so cyberpowerpc stays free.",
     values: {
+      scenePreset: "auto",
       quality: "fast",
       routing: "auto",
       depthScale: 1.0,
@@ -97,6 +101,20 @@ export const HELP_ENTRIES = {
       "<strong>Quick Draft:</strong> Rapid rough previews when testing lots of photos quickly.",
     ],
     tip: "You can always tweak any individual slider after clicking a preset — the badge simply switches to Custom.",
+  },
+  scene_preset: {
+    section: "mesh",
+    tag: "Smart Router",
+    title: "Scene Mode (Task-Aware SOTA Model Router)",
+    summary:
+      "Automatically matches each photo to the strongest AI engine across your RTX 5070 desktop and Beelink SER9 edge node — or lets you lock a specific specialty engine manually.",
+    cases: [
+      "<strong>Auto (Recommended):</strong> Analyzes framing, portrait skin cues, horizon/architecture lines, and 360° cutout flags to pick the best model automatically.",
+      "<strong>Portrait (Apple Depth Pro):</strong> 1536×1536 metric depth + auto lens FOV + razor-sharp hair/glasses edges paired with parallel Beelink SER9 BiRefNet matting.",
+      "<strong>Landscape (Microsoft MoGe-2):</strong> Predicts metric 3D point maps, direct neural surface normals, and exact camera intrinsics for rooms, streets, and outdoors.",
+      "<strong>360° Prop (Hunyuan3D-2mini Turbo):</strong> Uses Beelink SER9 BiRefNet (or your Snipping Tool mask) to isolate the item, then synthesizes a true watertight 360° 3D mesh with full back-side geometry.",
+    ],
+    tip: "Leave on Auto with Balanced quality to offload everyday work to microdesktop, or switch to High/Ultra (or pick Landscape / 360° Prop) to unleash MoGe-2, Depth Pro, and Hunyuan3D-2mini.",
   },
   quality: {
     section: "mesh",
@@ -265,11 +283,18 @@ const GUIDE_SECTIONS = [
 
 // ── Dynamic 1-Line Plain-English Subtitles ──────────────────────────────────
 
+const SCENE_HINTS = {
+  auto: "Auto-picks the best SOTA model per photo: MoGe-2 for landscapes, Depth Pro for portraits, Hunyuan3D-2mini for 360° props, or Beelink SER9 for Balanced multitasking.",
+  portrait: "Portrait lock — runs Apple Depth Pro (1536px metric depth + auto FOV) on RTX 5070 alongside parallel BiRefNet matting on microdesktop.",
+  landscape: "Landscape / Room lock — runs Microsoft MoGe-2 (metric 3D point maps + direct neural surface normals + exact camera FOV) on RTX 5070.",
+  object_360: "360° Prop lock — cuts out subject with microdesktop BiRefNet (or your Snips), then runs Hunyuan3D-2mini Turbo for a true watertight 360° mesh.",
+};
+
 const QUALITY_HINTS = {
-  fast: "Fastest preview (~0.5–1 s) — 100% offloaded to Beelink SER9 so cyberpowerpc stays free.",
-  balanced: "Multitask sweet spot (~1 s) — offloads AI depth & BiRefNet matting to Beelink SER9 when online.",
-  high: "Depth-Anything-V2-Large on RTX 5070 in parallel with BiRefNet matting on Beelink SER9.",
-  ultra: "Apple Depth Pro (SOTA metric depth + auto camera FOV + sharp hair/edges) on RTX 5070 + parallel edge matting.",
+  fast: "Fastest preview (~0.5–1 s) — 100% offloaded to Beelink SER9 (Small ONNX) so cyberpowerpc stays free.",
+  balanced: "Multitask sweet spot (~1.2 s) — offloads Base ONNX Depth & BiRefNet matting to Beelink SER9 so cyberpowerpc stays free.",
+  high: "SOTA RTX 5070 depth (Depth Pro for portraits, MoGe-2 for landscapes, DA-V2-Large general) + parallel BiRefNet on Beelink SER9.",
+  ultra: "Maximum fidelity — Apple Depth Pro / MoGe-2 / 8-step Hunyuan3D-2mini Turbo on RTX 5070 + parallel microdesktop matting.",
 };
 
 const ROUTING_HINTS = {
@@ -327,7 +352,17 @@ function getCurrentQuality() {
   return activeBtn ? activeBtn.dataset.value : "balanced";
 }
 
+function getCurrentScene() {
+  const activeBtn = document.querySelector("#scene-segment .seg-btn.active");
+  return activeBtn ? activeBtn.dataset.value : "auto";
+}
+
 function updateDynamicHints() {
+  // Scene hint
+  const s = getCurrentScene();
+  const sHint = $("hint-scene");
+  if (sHint) sHint.textContent = SCENE_HINTS[s] || SCENE_HINTS.auto;
+
   // Quality hint
   const q = getCurrentQuality();
   const qHint = $("hint-quality");
@@ -428,6 +463,12 @@ export function applyPreset(presetId) {
   try {
     const v = preset.values;
 
+    // 0. Scene Mode segmented button
+    if (v.scenePreset) {
+      const sceneBtn = document.querySelector(`#scene-segment .seg-btn[data-value="${v.scenePreset}"]`);
+      if (sceneBtn) sceneBtn.click();
+    }
+
     // 1. Quality segmented button — click it so app.js updates state.quality!
     const segBtn = document.querySelector(`#quality-segment .seg-btn[data-value="${v.quality}"]`);
     if (segBtn) segBtn.click();
@@ -523,9 +564,17 @@ function positionPopover(anchorEl) {
   pop.style.top = `${Math.round(top)}px`;
 }
 
+let popoverCloseTimer = null;
+
 function closeHelpPopover() {
   const pop = $("help-popover");
-  if (pop) pop.hidden = true;
+  if (pop) {
+    pop.classList.remove("is-open");
+    clearTimeout(popoverCloseTimer);
+    popoverCloseTimer = setTimeout(() => {
+      if (!pop.classList.contains("is-open")) pop.hidden = true;
+    }, 240);
+  }
   if (activeHelpAnchor) {
     activeHelpAnchor.classList.remove("active");
     activeHelpAnchor = null;
@@ -539,11 +588,12 @@ function openHelpPopover(key, anchorEl) {
   if (!entry || !pop) return;
 
   // Toggle closed if clicking the same ? button again
-  if (activeHelpKey === key && !pop.hidden) {
+  if (activeHelpKey === key && !pop.hidden && pop.classList.contains("is-open")) {
     closeHelpPopover();
     return;
   }
 
+  clearTimeout(popoverCloseTimer);
   if (activeHelpAnchor) activeHelpAnchor.classList.remove("active");
   activeHelpKey = key;
   activeHelpAnchor = anchorEl;
@@ -554,7 +604,9 @@ function openHelpPopover(key, anchorEl) {
   $("help-popover-summary").textContent = entry.summary;
 
   const list = $("help-popover-cases");
-  list.innerHTML = entry.cases.map((c) => `<li>${c}</li>`).join("");
+  list.innerHTML = entry.cases
+    .map((c, idx) => `<li style="--item-i:${idx}">${c}</li>`)
+    .join("");
 
   const tipEl = $("help-popover-tip");
   if (entry.tip) {
@@ -564,8 +616,14 @@ function openHelpPopover(key, anchorEl) {
     tipEl.style.display = "none";
   }
 
+  pop.classList.remove("is-open");
   pop.hidden = false;
   positionPopover(anchorEl);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      pop.classList.add("is-open");
+    });
+  });
 }
 
 // ── Slide-Over Settings Guide Drawer ────────────────────────────────────────
@@ -590,13 +648,13 @@ function renderGuideDrawer(filterQuery = "") {
 
   if (matchingPresets.length) {
     blocks.push(`
-      <section class="guide-section">
+      <section class="guide-section" id="guide-sec-presets" data-guide-section="presets">
         <div class="guide-section-title">Quick Start: Which Preset Should I Pick?</div>
         <div class="guide-preset-list">
           ${matchingPresets
             .map(
               (p) => `
-            <div class="guide-preset-item">
+            <div class="guide-preset-item spotlight-surface">
               <div>
                 <strong>${p.name}</strong>
                 <span>${p.shortSummary}</span>
@@ -632,13 +690,13 @@ function renderGuideDrawer(filterQuery = "") {
     if (!entries.length) continue;
 
     blocks.push(`
-      <section class="guide-section">
+      <section class="guide-section" id="guide-sec-${sec.id}" data-guide-section="${sec.id}">
         <div class="guide-section-title">${sec.title}</div>
         <div class="guide-cards">
           ${entries
             .map(
-              ([key, item]) => `
-            <article class="guide-card" id="guide-card-${key}">
+              ([key, item], idx) => `
+            <article class="guide-card spotlight-surface reveal-on-scroll" style="--reveal-delay:${Math.min(idx * 45, 220)}ms" id="guide-card-${key}">
               <div class="guide-card-head">
                 <h3>${item.title}</h3>
                 <span class="guide-tag">${item.tag}</span>
@@ -658,11 +716,24 @@ function renderGuideDrawer(filterQuery = "") {
   }
 
   if (!blocks.length) {
-    body.innerHTML = `<div class="guide-empty">No settings matched "<strong>${filterQuery.replace(/[<>&"]/g, "")}</strong>". Try searching for <em>portrait</em>, <em>holes</em>, <em>NPU</em>, or <em>GLB</em>.</div>`;
+    body.innerHTML = `<div class="guide-empty">No settings matched "<strong>${filterQuery.replace(/[<>&"]/g, "")}</strong>". Try searching for <em>MoGe-2</em>, <em>Depth Pro</em>, <em>360</em>, <em>NPU</em>, or <em>GLB</em>.</div>`;
+    renderGuideNavPills([]);
     return;
   }
 
   body.innerHTML = blocks.join("");
+
+  // Populate quick-jump nav pills & attach scroll-reveal / scroll-spy
+  const presentSections = [];
+  if (matchingPresets.length) presentSections.push({ id: "presets", label: "Presets" });
+  GUIDE_SECTIONS.forEach((s) => {
+    if ($(`guide-sec-${s.id}`)) {
+      const short = s.id === "mesh" ? "Models & Mesh" : s.id === "cluster" ? "Cluster" : s.id === "ternary" ? "Ternary" : "Exports";
+      presentSections.push({ id: s.id, label: short });
+    }
+  });
+  renderGuideNavPills(presentSections);
+  attachGuideScrollEffects();
 
   // Wire "Apply" buttons inside drawer
   body.querySelectorAll(".guide-apply-preset").forEach((btn) => {
@@ -673,12 +744,78 @@ function renderGuideDrawer(filterQuery = "") {
   });
 }
 
+let guideDrawerCloseTimer = null;
+let guideRevealObserver = null;
+let guideSpyObserver = null;
+
+function renderGuideNavPills(sections) {
+  const nav = $("guide-nav-pills");
+  if (!nav) return;
+  nav.innerHTML = sections
+    .map(
+      (s, i) =>
+        `<button type="button" class="guide-nav-pill${i === 0 ? " active" : ""}" data-jump="${s.id}">${s.label}</button>`
+    )
+    .join("");
+  nav.querySelectorAll(".guide-nav-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      const target = $(`guide-sec-${pill.dataset.jump}`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        nav.querySelectorAll(".guide-nav-pill").forEach((p) => p.classList.toggle("active", p === pill));
+      }
+    });
+  });
+}
+
+function attachGuideScrollEffects() {
+  const body = $("guide-drawer-body");
+  if (!body) return;
+
+  if (guideRevealObserver) guideRevealObserver.disconnect();
+  if (guideSpyObserver) guideSpyObserver.disconnect();
+
+  const cards = body.querySelectorAll(".reveal-on-scroll");
+  if ("IntersectionObserver" in window) {
+    guideRevealObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((en) => {
+          if (en.isIntersecting) {
+            en.target.classList.add("is-visible");
+            guideRevealObserver.unobserve(en.target);
+          }
+        });
+      },
+      { root: body, threshold: 0.08 }
+    );
+    cards.forEach((c) => guideRevealObserver.observe(c));
+
+    const secs = body.querySelectorAll("section[data-guide-section]");
+    guideSpyObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length) {
+          const secId = visible[0].target.dataset.guideSection;
+          document.querySelectorAll("#guide-nav-pills .guide-nav-pill").forEach((p) => {
+            p.classList.toggle("active", p.dataset.jump === secId);
+          });
+        }
+      },
+      { root: body, rootMargin: "-10% 0px -65% 0px", threshold: 0.05 }
+    );
+    secs.forEach((s) => guideSpyObserver.observe(s));
+  } else {
+    cards.forEach((c) => c.classList.add("is-visible"));
+  }
+}
+
 function openGuideDrawer(focusKey = null) {
   closeHelpPopover();
   const drawer = $("guide-drawer");
   const backdrop = $("guide-backdrop");
   if (!drawer || !backdrop) return;
 
+  clearTimeout(guideDrawerCloseTimer);
   const searchInput = $("guide-search");
   if (searchInput && focusKey) {
     searchInput.value = "";
@@ -687,24 +824,38 @@ function openGuideDrawer(focusKey = null) {
 
   backdrop.hidden = false;
   drawer.hidden = false;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      backdrop.classList.add("is-open");
+      drawer.classList.add("is-open");
+    });
+  });
 
   if (focusKey) {
     const card = $(`guide-card-${focusKey}`);
     if (card) {
-      card.scrollIntoView({ behavior: "smooth", block: "center" });
-      card.classList.add("highlight");
-      setTimeout(() => card.classList.remove("highlight"), 1800);
+      card.classList.add("is-visible");
+      setTimeout(() => {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        card.classList.add("highlight");
+        setTimeout(() => card.classList.remove("highlight"), 2000);
+      }, 140);
     }
   } else if (searchInput) {
-    searchInput.focus();
+    setTimeout(() => searchInput.focus(), 160);
   }
 }
 
 function closeGuideDrawer() {
   const drawer = $("guide-drawer");
   const backdrop = $("guide-backdrop");
-  if (drawer) drawer.hidden = true;
-  if (backdrop) backdrop.hidden = true;
+  if (drawer) drawer.classList.remove("is-open");
+  if (backdrop) backdrop.classList.remove("is-open");
+  clearTimeout(guideDrawerCloseTimer);
+  guideDrawerCloseTimer = setTimeout(() => {
+    if (drawer && !drawer.classList.contains("is-open")) drawer.hidden = true;
+    if (backdrop && !backdrop.classList.contains("is-open")) backdrop.hidden = true;
+  }, 300);
 }
 
 // ── Boot & Event Wiring ─────────────────────────────────────────────────────
@@ -721,7 +872,7 @@ function wireSettingsGuide() {
     }
   };
 
-  document.querySelectorAll("#quality-segment .seg-btn").forEach((btn) => {
+  document.querySelectorAll("#scene-segment .seg-btn, #quality-segment .seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       // Wait a microtask so app.js toggles .active first
       queueMicrotask(onManualControlChange);
@@ -810,6 +961,104 @@ function wireSettingsGuide() {
     const badge = $("preset-active-badge");
     if (badge) badge.textContent = "Default";
   }
+
+  initProMotionAndScrollEffects();
+}
+
+// ── Pro Front-End Motion: Scroll Progress, Scroll-Reveal, Spotlight & Gliding Pills ──
+
+function syncGlidePill(segEl) {
+  if (!segEl) return;
+  let glide = segEl.querySelector(".seg-glide");
+  if (!glide) {
+    glide = document.createElement("span");
+    glide.className = "seg-glide";
+    glide.setAttribute("aria-hidden", "true");
+    segEl.prepend(glide);
+    segEl.classList.add("has-glide");
+  }
+  const active = segEl.querySelector(".seg-btn.active");
+  if (!active) return;
+  const segRect = segEl.getBoundingClientRect();
+  const btnRect = active.getBoundingClientRect();
+  if (btnRect.width <= 0) return;
+  glide.style.width = `${btnRect.width}px`;
+  glide.style.transform = `translateX(${btnRect.left - segRect.left}px)`;
+}
+
+function initProMotionAndScrollEffects() {
+  // 1. Page Scroll Progress Bar + Scrolled Sticky Topbar Elevation
+  const pageBar = $("page-scroll-progress");
+  const topbar = $("studio-topbar");
+  const updatePageScroll = () => {
+    const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    if (pageBar) pageBar.style.width = `${Math.min(100, (scrollTop / maxScroll) * 100).toFixed(1)}%`;
+    if (topbar) topbar.classList.toggle("is-scrolled", scrollTop > 10);
+  };
+  window.addEventListener("scroll", updatePageScroll, { passive: true });
+  updatePageScroll();
+
+  // 2. Settings Guide Drawer Scroll Progress Bar
+  const guideBody = $("guide-drawer-body");
+  const guideBar = $("guide-scroll-progress");
+  if (guideBody && guideBar) {
+    guideBody.addEventListener(
+      "scroll",
+      () => {
+        const max = Math.max(1, guideBody.scrollHeight - guideBody.clientHeight);
+        guideBar.style.width = `${Math.min(100, (guideBody.scrollTop / max) * 100).toFixed(1)}%`;
+      },
+      { passive: true }
+    );
+  }
+
+  // 3. Scroll-Reveal Motion on Workspace Panels & Topology Cards
+  const revealTargets = document.querySelectorAll(".topology-bar > *, .control-rail .panel, .viewport-stage");
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("is-visible");
+            io.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.06 }
+    );
+    revealTargets.forEach((el, idx) => {
+      el.classList.add("reveal-on-scroll");
+      el.style.setProperty("--reveal-delay", `${Math.min(idx * 55, 240)}ms`);
+      io.observe(el);
+    });
+  }
+
+  // 4. Cursor-Tracked Specular Spotlight (--mx, --my) via Delegated Pointermove
+  document.addEventListener(
+    "pointermove",
+    (e) => {
+      const card = e.target.closest(".spotlight-surface, .node-card, .preset-chip, .guide-card");
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${(e.clientX - rect.left).toFixed(1)}px`);
+      card.style.setProperty("--my", `${(e.clientY - rect.top).toFixed(1)}px`);
+    },
+    { passive: true }
+  );
+
+  // 5. Gliding Segmented Indicator Pills (#scene-segment & #quality-segment)
+  const syncAllGlides = () => {
+    syncGlidePill($("scene-segment"));
+    syncGlidePill($("quality-segment"));
+  };
+  requestAnimationFrame(syncAllGlides);
+  window.addEventListener("resize", syncAllGlides);
+  window.addEventListener("ternary:segment-changed", (ev) => {
+    const id = ev?.detail?.id;
+    if (id) syncGlidePill($(id));
+    else syncAllGlides();
+  });
 }
 
 wireSettingsGuide();

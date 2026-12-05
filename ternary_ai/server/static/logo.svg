@@ -1,109 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <!-- Anodized Matte Graphite Chassis -->
-    <linearGradient id="bgGrad" x1="28" y1="20" x2="484" y2="492" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#262521"/>
-      <stop offset="52%" stop-color="#171714"/>
-      <stop offset="100%" stop-color="#0E0E0C"/>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E1424"/>
+      <stop offset="100%" stop-color="#07090F"/>
     </linearGradient>
-
-    <!-- Warm Optical Brass Studio Rim Glow -->
-    <radialGradient id="ambientBrass" cx="34%" cy="28%" r="58%">
-      <stop offset="0%" stop-color="#E8BC74" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#E8BC74" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="ambientSage" cx="72%" cy="74%" r="48%">
-      <stop offset="0%" stop-color="#4EA87E" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#4EA87E" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Machined Bezel Rim -->
-    <linearGradient id="rimGrad" x1="36" y1="36" x2="476" y2="476" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E8BC74" stop-opacity="0.72"/>
-      <stop offset="50%" stop-color="#EFECE6" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#8C6B32" stop-opacity="0.58"/>
+    <linearGradient id="topFace" x1="14" y1="10" x2="50" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
     </linearGradient>
-
-    <!-- State 0 (Top Face): Archival Ivory Satin -->
-    <linearGradient id="faceZero" x1="256" y1="88" x2="256" y2="246" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F7F4EE"/>
-      <stop offset="58%" stop-color="#DDD7CB"/>
-      <stop offset="100%" stop-color="#A8A194"/>
+    <linearGradient id="leftFace" x1="12" y1="22" x2="32" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
     </linearGradient>
-
-    <!-- State -1 (Left Face): Machined Optical Brass -->
-    <linearGradient id="faceNeg" x1="108" y1="184" x2="248" y2="418" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F0CA86"/>
-      <stop offset="48%" stop-color="#D49D4B"/>
-      <stop offset="100%" stop-color="#8A5E22"/>
+    <linearGradient id="rightFace" x1="32" y1="26" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
     </linearGradient>
-
-    <!-- State +1 (Right Face): Brushed Bronze-Graphite -->
-    <linearGradient id="facePos" x1="404" y1="184" x2="264" y2="418" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4E4B43"/>
-      <stop offset="50%" stop-color="#2E2D28"/>
-      <stop offset="100%" stop-color="#191916"/>
-    </linearGradient>
-
-    <!-- Inner Optical Core -->
-    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FFF9EC"/>
-      <stop offset="45%" stop-color="#E8BC74"/>
-      <stop offset="100%" stop-color="#D49D4B" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Precision Calibration Wireframe -->
-    <linearGradient id="wireGrad" x1="100" y1="80" x2="412" y2="432" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E8BC74" stop-opacity="0.62"/>
-      <stop offset="50%" stop-color="#EFECE6" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#4EA87E" stop-opacity="0.52"/>
+    <linearGradient id="ringGrad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.7"/>
+      <stop offset="50%" stop-color="#8B5CF6" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.7"/>
     </linearGradient>
   </defs>
-
-  <!-- Anodized Chassis Squircle -->
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgGrad)"/>
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#ambientBrass)"/>
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#ambientSage)"/>
-
-  <!-- Optical Bench Calibration Ring & Hex Reticle -->
-  <circle cx="256" cy="256" r="196" fill="none" stroke="#EFECE6" stroke-opacity="0.09" stroke-width="2" stroke-dasharray="6 10"/>
-  <polygon points="256,64 422,160 422,352 256,448 90,352 90,160"
-           fill="none" stroke="url(#wireGrad)" stroke-width="2.5" stroke-linejoin="round" opacity="0.78"/>
-
-  <!-- Balanced Ternary Isometric Tri-Prism (-1 Brass, 0 Ivory, +1 Graphite) -->
-  <!-- Top Face: State 0 -->
-  <polygon points="256,92 392,170 256,244 120,170"
-           fill="url(#faceZero)" stroke="#FFFDF8" stroke-opacity="0.72" stroke-width="2" stroke-linejoin="round"/>
-  <polygon points="256,120 350,174 256,222 162,174"
-           fill="none" stroke="#1A1916" stroke-opacity="0.18" stroke-width="2" stroke-linejoin="round"/>
-
-  <!-- Left Face: State -1 (Machined Brass) -->
-  <polygon points="110,187 246,262 246,418 110,342"
-           fill="url(#faceNeg)" stroke="#F6DBA6" stroke-opacity="0.55" stroke-width="2" stroke-linejoin="round"/>
-  <polyline points="134,225 222,274 222,376"
-            fill="none" stroke="#FFF4DC" stroke-opacity="0.42" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Right Face: State +1 (Anodized Graphite) -->
-  <polygon points="402,187 266,262 266,418 402,342"
-           fill="url(#facePos)" stroke="#D8A456" stroke-opacity="0.45" stroke-width="2" stroke-linejoin="round"/>
-  <polyline points="378,225 290,274 290,376"
-            fill="none" stroke="#E8BC74" stroke-opacity="0.34" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Central Optical Aperture Core -->
-  <polygon points="256,216 290,236 290,276 256,296 222,276 222,236"
-           fill="#131311" stroke="#E8BC74" stroke-opacity="0.72" stroke-width="3" stroke-linejoin="round"/>
-  <circle cx="256" cy="256" r="24" fill="url(#coreGlow)" opacity="0.68"/>
-  <circle cx="256" cy="256" r="11" fill="#F7F4EE"/>
-  <circle cx="256" cy="256" r="4.5" fill="#4EA87E"/>
-
-  <!-- Triad Precision Vertices -->
-  <circle cx="256" cy="64" r="9" fill="#141412" stroke="#F4F1EA" stroke-width="3.2"/>
-  <circle cx="256" cy="64" r="3.2" fill="#F4F1EA"/>
-  <circle cx="90" cy="352" r="9" fill="#141412" stroke="#E8BC74" stroke-width="3.2"/>
-  <circle cx="90" cy="352" r="3.2" fill="#F0CA86"/>
-  <circle cx="422" cy="352" r="9" fill="#141412" stroke="#4EA87E" stroke-width="3.2"/>
-  <circle cx="422" cy="352" r="3.2" fill="#6FD0A2"/>
-
-  <!-- Machined Outer Bezel -->
-  <rect x="18" y="18" width="476" height="476" rx="110" fill="none" stroke="url(#rimGrad)" stroke-width="4"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bgGrad)" stroke="url(#ringGrad)" stroke-width="1.6"/>
+  <!-- Balanced Ternary Isometric Prism (-1 Violet, 0 Cyan, +1 Emerald) -->
+  <polygon points="32,11 50,21.5 32,32 14,21.5" fill="url(#topFace)"/>
+  <polygon points="14,21.5 32,32 32,53 14,42.5" fill="url(#leftFace)" fill-opacity="0.92"/>
+  <polygon points="50,21.5 50,42.5 32,53 32,32" fill="url(#rightFace)" fill-opacity="0.92"/>
+  <!-- Precision Specular Edge Lines -->
+  <path d="M32 11L50 21.5V42.5L32 53L14 42.5V21.5L32 11Z" stroke="#E2E8F0" stroke-opacity="0.28" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M14 21.5L32 32L50 21.5M32 32V53" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1.25" stroke-linecap="round"/>
+  <!-- Center Core Node -->
+  <circle cx="32" cy="32" r="3.4" fill="#07090F" stroke="#F8FAFC" stroke-width="1.6"/>
 </svg>

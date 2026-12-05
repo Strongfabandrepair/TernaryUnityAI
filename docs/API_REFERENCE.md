@@ -1,6 +1,6 @@
-# API Reference — TernaryUnityAI v2.2
+# API Reference — TernaryUnityAI v2.3
 
-TernaryUnityAI v2.2 exposes four interfaces:
+TernaryUnityAI v2.3 exposes four interfaces:
 1. **Primary Orchestrator REST API (`/api/v1/*`)** — default `http://cyberpowerpc:8080` (interactive OpenAPI docs at `/docs`)
 2. **Edge Worker REST API (`/edge/v1/*`)** — default `http://microdesktop:8091`
 3. **Real-Time WebSockets (`/ws/telemetry`, `/ws/unity`)**
@@ -99,8 +99,9 @@ Reconstructs an uploaded 2D image (`multipart/form-data`) into 3D PBR meshes (`.
 | Field | Type | Default | Range / Choices | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `file` | binary *(required)* | — | PNG, JPG, WebP | Input 2D image |
-| `quality` | string | `"balanced"` | `fast`, `balanced`, `high` | Depth model tier |
-| `routing_policy` | string | `"auto"` | `auto`, `prefer_edge`, `local_gpu`, `local_cpu` | Distributed node routing |
+| `quality` | string | `"balanced"` | `fast`, `balanced`, `high`, `ultra` | Depth / synthesis tier (`ultra` = Apple Depth Pro / 8-step Hunyuan3D-2mini) |
+| `scene_preset` | string | `"auto"` | `auto`, `portrait`, `landscape`, `object_360`, `general` | Task-aware SOTA model router (`auto`, `portrait`→Depth Pro, `landscape`→MoGe-2, `object_360`→Hunyuan3D-2mini Turbo) |
+| `routing_policy` | string | `"auto"` | `auto`, `prefer_edge`, `local_gpu`, `local_cpu` | Distributed node routing (edge-first offload for `fast`/`balanced` + parallel edge BiRefNet) |
 | `depth_scale` | float | `1.0` | `0.2` – `5.0` | Calibrated inverse-depth (`1/Z`) Z-axis relief multiplier |
 | `fov_deg` | float | `55.0` | `20.0` – `120.0` | Camera vertical field-of-view (degrees) |
 | `max_grid` | int | `384` | `64` – `512` | Max mesh grid dimension; when left at `384`, adapts automatically by quality (`fast=256`, `balanced=384`, `high=512`) |

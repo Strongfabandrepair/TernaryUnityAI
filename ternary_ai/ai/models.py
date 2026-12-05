@@ -18,8 +18,8 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
-ModelKind = Literal["onnx", "hf_transformers"]
-ModelTask = Literal["depth", "segmentation"]
+ModelKind = Literal["onnx", "hf_transformers", "moge", "hunyuan3d"]
+ModelTask = Literal["depth", "segmentation", "mesh_360"]
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,19 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         license="Apache-2.0",
         description="Depth Anything V2 Small (ONNX FP16) for ultra-fast NPU/DirectML/CPU depth estimation.",
         recommended_for="microdesktop edge worker (VitisAI NPU / DirectML iGPU) and fast previews",
+        default_input_size=(518, 518),
+    ),
+    "depth-v2-base-onnx": ModelSpec(
+        key="depth-v2-base-onnx",
+        repo_id="onnx-community/depth-anything-v2-base",
+        kind="onnx",
+        task="depth",
+        filename="onnx/model_fp16.onnx",
+        fallback_filenames=("onnx/model.onnx", "onnx/model_int8.onnx"),
+        approx_size_mb=195.0,
+        license="CC-BY-NC-4.0",
+        description="Depth Anything V2 Base (ONNX FP16, 97M params) for higher-detail microdesktop balanced offload.",
+        recommended_for="microdesktop edge worker (DirectML Radeon 890M) — Balanced tier offload keeping RTX 5070 free",
         default_input_size=(518, 518),
     ),
     "depth-v2-small-onnx-fp32": ModelSpec(
@@ -146,8 +159,30 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         approx_size_mb=1900.0,
         license="Apple-AMLR (research / non-commercial)",
         description="Apple Depth Pro (High-Res Metric Depth + Auto Focal Length / FOV, razor-sharp hair & object edges).",
-        recommended_for="Ultra quality tier on RTX 5070 12 GB — sharpest boundaries and automatic camera FOV estimation",
+        recommended_for="Ultra / Portrait quality tier on RTX 5070 12 GB — sharpest boundaries and automatic camera FOV estimation",
         default_input_size=(1536, 1536),
+    ),
+    "moge-2-vitl-normal": ModelSpec(
+        key="moge-2-vitl-normal",
+        repo_id="Ruicheng/moge-2-vitl-normal",
+        kind="moge",
+        task="depth",
+        approx_size_mb=1300.0,
+        license="MIT",
+        description="Microsoft MoGe-2 ViT-L Normal — metric 3D point maps, direct neural surface normals, and camera intrinsics.",
+        recommended_for="Landscapes, architecture, interiors, and open-world scenes on RTX 5070 12 GB",
+        default_input_size=(518, 518),
+    ),
+    "hunyuan3d-2mini-turbo": ModelSpec(
+        key="hunyuan3d-2mini-turbo",
+        repo_id="tencent/Hunyuan3D-2mini",
+        kind="hunyuan3d",
+        task="mesh_360",
+        approx_size_mb=2600.0,
+        license="Tencent Hunyuan3D-2 Community License",
+        description="Tencent Hunyuan3D-2mini Turbo (0.6B DiT + ShapeVAE) — true generative watertight 360-degree 3D object meshes.",
+        recommended_for="Isolated 360-degree objects, products, sculptures, and snipped items on RTX 5070 12 GB",
+        default_input_size=(518, 518),
     ),
     "birefnet-onnx": ModelSpec(
         key="birefnet-onnx",

@@ -82,32 +82,47 @@ class EdgeWorkerState:
         self.npu_profile = npu_profile or os.environ.get("TERNARY_NPU_PROFILE") or "auto"
         self.telemetry = HardwareTelemetryCollector()
         self._depth_estimator = depth_estimator
+        self._depth_estimators: dict[str, Any] = {}
+        if depth_estimator is not None:
+            self._depth_estimators["default"] = depth_estimator
         self._segmenter = segmenter
         self._depth_lock = asyncio.Lock()
-        self._segment_lock = asyncio.Lock()
+        self._segment_lock = self._depth_lock  # Serialize DirectML iGPU queue cleanly
         self.loaded_models: list[str] = []
         self.active_requests: int = 0
         self.jobs_completed: int = 0
         self.last_inference_ms: float | None = None
 
-    def _get_or_init_depth_estimator(self) -> Any:
-        if self._depth_estimator is not None:
-            return self._depth_estimator
+    def _get_or_init_depth_estimator(self, quality: str = "fast") -> Any:
+        # Respect explicitly injected estimator (e.g., tests or custom runner)
+        if "default" in self._depth_estimators:
+            return self._depth_estimators["default"]
+
+        # Select Base ONNX FP16 for Balanced tier when cached on microdesktop,
+        # otherwise fall back cleanly to Small ONNX FP16.
+        want_base = (quality or "").lower() == "balanced"
+        base_onnx = self.models_dir / "depth-v2-base-onnx" / "onnx" / "model_fp16.onnx"
+        model_key = "depth-v2-base-onnx" if (want_base and base_onnx.is_file()) else "depth-v2-small-onnx"
+
+        if model_key in self._depth_estimators:
+            return self._depth_estimators[model_key]
+
         from ternary_ai.ai.depth_onnx import ONNXDepthEstimator
 
         try:
-            self._depth_estimator = ONNXDepthEstimator(
+            est = ONNXDepthEstimator(
+                model_key=model_key,
                 models_dir=self.models_dir,
                 npu_profile=self.npu_profile,
             )
         except TypeError:
-            self._depth_estimator = ONNXDepthEstimator()
-        model_label = getattr(
-            self._depth_estimator, "model_id", "depth-v2-small-onnx"
-        )
-        if model_label not in self.loaded_models:
+            est = ONNXDepthEstimator()
+        self._depth_estimators[model_key] = est
+        self._depth_estimator = est
+        model_label = getattr(est, "model_id", model_key)
+        if str(model_label) not in self.loaded_models:
             self.loaded_models.append(str(model_label))
-        return self._depth_estimator
+        return est
 
     def _get_or_init_segmenter(self) -> Any:
         if self._segmenter is not None:
@@ -150,7 +165,7 @@ def create_edge_app(
     app = FastAPI(
         title="TernaryUnityAI Edge Worker",
         description="Lightweight ONNX NPU/DirectML edge inference worker (Beelink SER9)",
-        version="2.2.0",
+        version="2.3.0",
     )
     app.state.edge_state = state
 
@@ -192,6 +207,7 @@ def create_edge_app(
     )
     async def edge_depth(
         file: UploadFile = File(...),
+        quality: str = Form(default="fast"),
         ternary_compress: bool = Form(default=False),
         ternary_ecc: bool = Form(default=False),
     ) -> EdgeInferenceResponse:
@@ -202,7 +218,9 @@ def create_edge_app(
         try:
             async with state._depth_lock:
                 t0 = time.perf_counter()
-                estimator = await asyncio.to_thread(state._get_or_init_depth_estimator)
+                estimator = await asyncio.to_thread(
+                    state._get_or_init_depth_estimator, quality
+                )
                 result = await asyncio.to_thread(estimator.estimate, rgb)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
         finally:

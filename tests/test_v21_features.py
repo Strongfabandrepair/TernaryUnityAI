@@ -530,3 +530,108 @@ def test_registry_live_active_task_telemetry() -> None:
     assert events == [("microdesktop", "BiRefNet Matting (Edge)"), ("microdesktop", None)]
 
 
+def test_task_aware_scene_router_decisions() -> None:
+    """Verify automatic and explicit task-aware model routing across all SOTA engines."""
+    from ternary_ai.ai.models import MODEL_REGISTRY
+    from ternary_ai.ai.scene_router import decide_model_routing
+
+    # Verify all SOTA models are registered in MODEL_REGISTRY
+    for key in ("depth-v2-base-onnx", "depth-pro-hf", "moge-2-vitl-normal", "hunyuan3d-2mini-turbo"):
+        assert key in MODEL_REGISTRY
+
+    # 1. Wide landscape photo (blue sky top + dark green bottom) -> MoGe-2 on High
+    land = np.zeros((120, 200, 3), dtype=np.uint8)
+    land[:40, :, :] = [110, 175, 240]  # bright blue sky
+    land[40:, :, :] = [45, 90, 50]     # terrain
+    d_land = decide_model_routing(
+        land,
+        scene_preset="auto",
+        quality="high",
+        routing_policy="auto",
+        edge_healthy=True,
+        moge2_available=True,
+        gen3d_available=True,
+    )
+    assert d_land.detected_scene == "landscape"
+    assert d_land.engine == "moge2"
+
+    # 2. Portrait photo (skin-tone center upper crop) -> Apple Depth Pro on High
+    port = np.full((160, 120, 3), 40, dtype=np.uint8)
+    port[20:95, 30:90, :] = [215, 165, 140]  # clear skin locus
+    d_port = decide_model_routing(
+        port,
+        scene_preset="auto",
+        quality="high",
+        routing_policy="auto",
+        edge_healthy=True,
+        moge2_available=True,
+        gen3d_available=True,
+    )
+    assert d_port.detected_scene == "portrait"
+    assert d_port.engine == "depth_pro"
+
+    # 3. Full 360° isolated object -> Hunyuan3D-2mini Turbo
+    d_360 = decide_model_routing(
+        port,
+        scene_preset="auto",
+        quality="high",
+        routing_policy="auto",
+        isolate_foreground=True,
+        full_360=True,
+        edge_healthy=True,
+        moge2_available=True,
+        gen3d_available=True,
+    )
+    assert d_360.detected_scene == "object_360"
+    assert d_360.engine == "hunyuan3d_360"
+    assert d_360.edge_assist is True
+
+    # 4. Balanced multitask auto -> microdesktop Base ONNX offload
+    d_bal = decide_model_routing(
+        port,
+        scene_preset="auto",
+        quality="balanced",
+        routing_policy="auto",
+        edge_healthy=True,
+        moge2_available=True,
+        gen3d_available=True,
+    )
+    assert d_bal.engine == "edge_onnx_base"
+    assert d_bal.primary_node == "microdesktop"
+
+    # 5. Fast auto -> microdesktop Small ONNX offload
+    d_fast = decide_model_routing(
+        port,
+        scene_preset="auto",
+        quality="fast",
+        routing_policy="auto",
+        edge_healthy=True,
+    )
+    assert d_fast.engine == "edge_onnx_small"
+    assert d_fast.primary_node == "microdesktop"
+
+
+def test_hunyuan3d_color_projection_and_studio_crop() -> None:
+    """Verify Hunyuan3D studio RGBA crop and front/back mesh color projection."""
+    import trimesh
+    from ternary_ai.ai.gen3d_gpu import _prepare_studio_rgba, _project_photo_colors_onto_mesh
+
+    rgb = np.full((128, 128, 3), 25, dtype=np.uint8)
+    rgb[30:98, 35:93, :] = [210, 90, 55]
+    alpha = np.zeros((128, 128), dtype=np.float32)
+    alpha[30:98, 35:93] = 1.0
+
+    rgba_pil = _prepare_studio_rgba(rgb, alpha, target_size=256)
+    assert rgba_pil.size == (256, 256)
+    assert rgba_pil.mode == "RGBA"
+
+    sphere = trimesh.creation.icosphere(subdivisions=2, radius=1.0)
+    colored = _project_photo_colors_onto_mesh(sphere, rgba_pil)
+    assert colored.visual.vertex_colors.shape == (len(colored.vertices), 4)
+    assert np.all(np.isfinite(colored.vertices))
+    # Front-facing vertices should pick up strong reddish albedo (~210)
+    front_idx = np.argmax(colored.vertices[:, 2])
+    assert int(colored.visual.vertex_colors[front_idx, 0]) > 140
+
+
+

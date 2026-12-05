@@ -80,6 +80,7 @@ class ReconstructRequest(BaseModel):
     """Parameters controlling a 2D-to-3D reconstruction job."""
 
     quality: Literal["fast", "balanced", "high", "ultra"] = "balanced"
+    scene_preset: Literal["auto", "portrait", "landscape", "object_360", "general"] = "auto"
     routing_policy: Literal["auto", "prefer_edge", "local_gpu", "local_cpu"] = "auto"
     depth_scale: float = Field(default=1.0, ge=0.2, le=5.0)
     fov_deg: float = Field(default=55.0, ge=20.0, le=120.0)
@@ -134,6 +135,10 @@ class ReconstructResponse(BaseModel):
     completed_at: str | None = None
     source_name: str = "upload.png"
     quality: Literal["fast", "balanced", "high", "ultra"] = "balanced"
+    scene_preset: Literal["auto", "portrait", "landscape", "object_360", "general"] = "auto"
+    detected_scene: str = "general"
+    selected_engine: str = ""
+    routing_reason: str | None = None
     routing_policy: Literal["auto", "prefer_edge", "local_gpu", "local_cpu"] = "auto"
     execution_mode: str = "local"
     nodes_used: list[str] = Field(default_factory=list)
