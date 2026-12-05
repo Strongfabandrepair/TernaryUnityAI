@@ -775,9 +775,14 @@ class DistributedScheduler:
                 )
 
             # Optional neural RGB subject matte (cached RMBG-1.4 CUDA) for razor-sharp
-            # Two-Layer LDM / 360° silhouettes without clipping hair/temples (zero-download safe!)
+            # Two-Layer LDM / 360° silhouettes & snip smart-snap without clipping hair/temples
             fg_subject_mask: np.ndarray | None = None
-            if alpha_mask is None and (req.quality in ("balanced", "high") or req.full_360):
+            has_snips = bool(req.snip_regions)
+            if alpha_mask is None and (
+                req.quality in ("balanced", "high")
+                or req.full_360
+                or (has_snips and req.snip_smart_snap)
+            ):
                 try:
                     seg = await asyncio.to_thread(self._get_segmenter)
                     if hasattr(seg, "_try_load_rmbg_cuda") and await asyncio.to_thread(seg._try_load_rmbg_cuda):
@@ -794,6 +799,40 @@ class DistributedScheduler:
                         )
                 except Exception:
                     fg_subject_mask = None
+
+            # User Snipping Tool item selection refinement (multi-item keep/exclude + Smart AI Snap)
+            user_selected_mask = False
+            if has_snips:
+                t_snip = time.perf_counter()
+                from ternary_ai.ai.snip_selector import refine_snip_selection
+
+                base_matte = alpha_mask if alpha_mask is not None else fg_subject_mask
+                snip_alpha, snip_backend = await asyncio.to_thread(
+                    refine_snip_selection,
+                    rgb,
+                    req.snip_regions,
+                    neural_matte=base_matte,
+                    depth=depth,
+                    smart_snap=req.snip_smart_snap,
+                )
+                snip_ms = (time.perf_counter() - t_snip) * 1000.0
+                if float((snip_alpha >= 0.45).mean()) >= 0.002:
+                    user_selected_mask = True
+                    seg_backend = snip_backend
+                    if req.isolate_foreground:
+                        alpha_mask = snip_alpha
+                        fg_subject_mask = None
+                    else:
+                        fg_subject_mask = snip_alpha
+                    stages.append(
+                        StageExecution(
+                            stage="snip_selection",
+                            node_id=primary_id,
+                            backend=snip_backend,
+                            duration_ms=round(snip_ms, 2),
+                            detail=f"{len(req.snip_regions)} region(s), snap={'on' if req.snip_smart_snap else 'off'}",
+                        )
+                    )
 
             # PBR 3D Mesh reconstruction on cyberpowerpc i9-14900F
             job_dir = self.get_job_dir(jid)
@@ -825,6 +864,7 @@ class DistributedScheduler:
                     export_formats=tuple(req.export_formats),
                     oblique_synthesis=req.oblique_synthesis,
                     full_360=req.full_360,
+                    user_selected_mask=user_selected_mask,
                 )
             except TypeError:
                 mesh_result = await asyncio.to_thread(
@@ -887,6 +927,7 @@ class DistributedScheduler:
                 full_360=bool(getattr(mesh_result, "full_360", False)),
                 oblique_synthesis=bool(getattr(mesh_result, "oblique_synthesis", False)),
                 head_yaw_deg=getattr(mesh_result, "head_yaw_deg", None),
+                snip_region_count=len(req.snip_regions),
                 depth_backend=d_backend,
                 depth_model=d_model,
                 segmentation_backend=seg_backend,
@@ -935,6 +976,57 @@ class DistributedScheduler:
 
         finally:
             self.active_jobs = max(0, self.active_jobs - 1)
+
+    async def preview_snip(
+        self,
+        image_bytes: bytes,
+        regions: list[Any],
+        *,
+        smart_snap: bool = True,
+    ) -> tuple[bytes, str, float, float]:
+        """Generate a fast PNG overlay preview of user-snipped items before 3D reconstruction.
+
+        Returns ``(png_bytes, backend, coverage_ratio, elapsed_ms)``.
+        """
+        t0 = time.perf_counter()
+        from ternary_ai.ai.snip_selector import refine_snip_selection, render_snip_preview_overlay
+
+        rgb = decode_image_bytes(image_bytes)
+        # Cap preview working resolution at 768px for < 150ms interactive response
+        h, w = rgb.shape[:2]
+        if max(h, w) > 768:
+            sc = 768.0 / float(max(h, w))
+            rgb = np.asarray(
+                Image.fromarray(rgb).resize(
+                    (max(32, int(round(w * sc))), max(32, int(round(h * sc)))),
+                    Image.Resampling.BILINEAR,
+                ),
+                dtype=np.uint8,
+            )
+
+        neural_matte: np.ndarray | None = None
+        if smart_snap:
+            try:
+                seg = await asyncio.to_thread(self._get_segmenter)
+                if hasattr(seg, "_try_load_rmbg_cuda") and await asyncio.to_thread(seg._try_load_rmbg_cuda):
+                    neural_matte, _, _ = await self._run_local_segment(rgb, depth=None)
+            except Exception:
+                neural_matte = None
+
+        alpha, backend = await asyncio.to_thread(
+            refine_snip_selection,
+            rgb,
+            regions,
+            neural_matte=neural_matte,
+            depth=None,
+            smart_snap=smart_snap,
+        )
+        overlay = await asyncio.to_thread(render_snip_preview_overlay, rgb, alpha)
+        buf = io.BytesIO()
+        Image.fromarray(overlay, mode="RGB").save(buf, format="PNG", compress_level=1)
+        coverage = float((alpha >= 0.45).mean())
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        return buf.getvalue(), backend, coverage, round(elapsed_ms, 2)
 
     async def reconstruct_batch(
         self,

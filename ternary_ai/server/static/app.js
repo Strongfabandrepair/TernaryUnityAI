@@ -3,6 +3,8 @@
 const state = {
   selectedFile: null,
   selectedSample: null,
+  snipRegions: [],
+  snipSmartSnap: true,
   quality: "balanced",
   currentJob: null,
   jobs: [],
@@ -459,6 +461,8 @@ function gatherParams() {
     isolate_foreground: $("toggle-foreground").checked,
     oblique_synthesis: $("toggle-oblique") ? $("toggle-oblique").checked : true,
     full_360: $("toggle-full360") ? $("toggle-full360").checked : false,
+    snip_regions: state.snipRegions || [],
+    snip_smart_snap: state.snipSmartSnap !== false,
     ternary_compress: $("toggle-ternary").checked,
     ternary_ecc: $("toggle-ecc").checked,
   };
@@ -477,16 +481,25 @@ function showStatus(msg, isError = false) {
   el.style.display = "block";
 }
 
-async function runSampleReconstruction(sample) {
+async function runSampleReconstruction(sample, preserveSnips = false) {
+  const sameSample = state.selectedSample && state.selectedSample.name === sample.name;
   state.selectedSample = sample;
   state.selectedFile = null;
+  if (!preserveSnips && !sameSample) {
+    state.snipRegions = [];
+    window.dispatchEvent(new CustomEvent("ternary:source-changed"));
+  }
   const preview = $("input-preview");
+  const previewWrap = $("input-preview-wrap");
   preview.src = sample.preview_url;
   preview.style.display = "block";
+  if (previewWrap) previewWrap.style.display = "inline-block";
   $("drop-placeholder").style.display = "none";
+  window.dispatchEvent(new CustomEvent("ternary:preview-ready", { detail: { src: sample.preview_url } }));
 
   setBusy(true);
-  showStatus(`Running distributed reconstruction on ${sample.title}...`, false);
+  const snipNote = state.snipRegions.length ? ` (${state.snipRegions.length} snipped item${state.snipRegions.length === 1 ? "" : "s"})` : "";
+  showStatus(`Running distributed reconstruction on ${sample.title}${snipNote}...`, false);
   try {
     const res = await fetch(`/api/v1/samples/${encodeURIComponent(sample.name)}/reconstruct`, {
       method: "POST",
@@ -507,19 +520,28 @@ async function runSampleReconstruction(sample) {
 async function runUploadReconstruction() {
   if (!state.selectedFile) {
     if (state.selectedSample) {
-      return runSampleReconstruction(state.selectedSample);
+      return runSampleReconstruction(state.selectedSample, true);
     }
     showStatus("Select or drop an image, or click one of the built-in sample scenes.", true);
     return;
   }
 
   setBusy(true);
-  showStatus(`Uploading ${state.selectedFile.name} to distributed scheduler...`, false);
+  const snipNote = state.snipRegions.length ? ` with ${state.snipRegions.length} snipped region${state.snipRegions.length === 1 ? "" : "s"}` : "";
+  showStatus(`Uploading ${state.selectedFile.name}${snipNote} to distributed scheduler...`, false);
   try {
     const params = gatherParams();
     const form = new FormData();
     form.append("file", state.selectedFile);
-    Object.entries(params).forEach(([k, v]) => form.append(k, String(v)));
+    Object.entries(params).forEach(([k, v]) => {
+      if (k === "snip_regions") {
+        if (Array.isArray(v) && v.length > 0) {
+          form.append("snip_regions", JSON.stringify(v));
+        }
+      } else {
+        form.append(k, String(v));
+      }
+    });
 
     const res = await fetch("/api/v1/reconstruct", { method: "POST", body: form });
     const data = await res.json();
@@ -707,12 +729,17 @@ function wireUI() {
     if (!file) return;
     state.selectedFile = file;
     state.selectedSample = null;
+    state.snipRegions = [];
+    window.dispatchEvent(new CustomEvent("ternary:source-changed"));
     const reader = new FileReader();
     reader.onload = (ev) => {
       const preview = $("input-preview");
+      const previewWrap = $("input-preview-wrap");
       preview.src = ev.target.result;
       preview.style.display = "block";
+      if (previewWrap) previewWrap.style.display = "inline-block";
       $("drop-placeholder").style.display = "none";
+      window.dispatchEvent(new CustomEvent("ternary:preview-ready", { detail: { src: ev.target.result } }));
     };
     reader.readAsDataURL(file);
   };
@@ -757,6 +784,37 @@ function wireUI() {
     state.three.controls.update();
   });
 }
+
+// ── Snipping Tool Bridge ────────────────────────────────────────────────────
+
+window.ternaryStudio = {
+  getSource() {
+    const preview = $("input-preview");
+    return {
+      file: state.selectedFile,
+      sample: state.selectedSample,
+      previewSrc: preview && preview.getAttribute("src") ? preview.src : null,
+      snipRegions: state.snipRegions,
+      snipSmartSnap: state.snipSmartSnap,
+    };
+  },
+  setSnips(regions, smartSnap = true) {
+    state.snipRegions = Array.isArray(regions) ? regions : [];
+    state.snipSmartSnap = smartSnap !== false;
+  },
+  applyAndReconstruct(regions, smartSnap = true, autoIsolate = true) {
+    state.snipRegions = Array.isArray(regions) ? regions : [];
+    state.snipSmartSnap = smartSnap !== false;
+    if (autoIsolate && state.snipRegions.length > 0) {
+      const fgToggle = $("toggle-foreground");
+      if (fgToggle && !fgToggle.checked) {
+        fgToggle.checked = true;
+        fgToggle.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+    return runUploadReconstruction();
+  },
+};
 
 // ── Boot ────────────────────────────────────────────────────────────────────
 

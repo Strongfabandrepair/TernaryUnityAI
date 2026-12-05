@@ -178,12 +178,47 @@
 
         <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Drop image or click to upload">
           <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-          <img id="input-preview" class="input-preview" alt="Selected input preview" style="display:none;" />
+          <div class="input-preview-wrap" id="input-preview-wrap" style="display:none;">
+            <img id="input-preview" class="input-preview" alt="Selected input preview" />
+            <canvas id="input-snip-mini-overlay" class="input-snip-mini-overlay" aria-hidden="true"></canvas>
+          </div>
           <div id="drop-placeholder" class="drop-placeholder">
             <div class="drop-icon">&#128444;</div>
             <div class="drop-title">Drop 2D photo here</div>
             <div class="drop-sub">or click to browse local files</div>
           </div>
+        </div>
+
+        <!-- Item Snipping & Isolation Launcher -->
+        <div class="snip-launch-bar">
+          <button
+            type="button"
+            class="btn btn-snip-open"
+            id="btn-open-snip"
+            disabled
+            title="Use Box, Freeform Lasso, or Brush to pick specific items in the photo to isolate from the background"
+          >
+            <span class="snip-icon" aria-hidden="true">&#9986;</span>
+            <span>Snip Items to Isolate</span>
+            <span class="snip-count-badge" id="snip-count-badge" hidden>0</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost"
+            id="btn-clear-snips-inline"
+            hidden
+            title="Clear all snipped regions"
+          >Clear</button>
+          <button
+            type="button"
+            class="help-btn"
+            data-help="snip_tool"
+            aria-label="Explain Snipping Tool"
+            title="How does Snip Items to Isolate work?"
+          >?</button>
+        </div>
+        <div class="control-hint snip-inline-hint" id="snip-inline-hint">
+          Load a photo or sample, then snip specific items to isolate cleanly from the background.
         </div>
 
         <div class="samples-section">
@@ -637,7 +672,79 @@
     </div>
   </aside>
 
+  <!-- Interactive Photo Snipping & Item Isolation Modal (managed by snip-tool.js) -->
+  <div id="snip-modal-backdrop" class="snip-modal-backdrop" hidden></div>
+  <section id="snip-modal" class="snip-modal glass" role="dialog" aria-modal="true" aria-labelledby="snip-modal-title" hidden>
+    <div class="snip-modal-header">
+      <div class="snip-modal-title-wrap">
+        <div class="guide-drawer-eyebrow">Precision Subject &amp; Object Snipping Tool</div>
+        <h2 id="snip-modal-title">&#9986; Select Items to Isolate from Background</h2>
+      </div>
+      <div class="snip-shortcuts-hint" aria-hidden="true">
+        <span><kbd>B</kbd> Box</span>
+        <span><kbd>L</kbd> Lasso</span>
+        <span><kbd>P</kbd> Brush</span>
+        <span><kbd>Ctrl+Z</kbd> Undo</span>
+      </div>
+      <button type="button" class="icon-close-btn" id="btn-snip-close" aria-label="Close Snipping Tool">&times;</button>
+    </div>
+
+    <div class="snip-toolbar">
+      <div class="snip-tool-group" role="group" aria-label="Snip drawing shape">
+        <button type="button" class="snip-tool-btn active" data-snip-tool="rect" title="Draw rectangle box around an item (B)">&#9634; Box</button>
+        <button type="button" class="snip-tool-btn" data-snip-tool="lasso" title="Draw freeform lasso loop around an item (L)">&#9998; Freeform Lasso</button>
+        <button type="button" class="snip-tool-btn" data-snip-tool="brush" title="Paint or erase with a circular brush (P)">&#9679; Brush</button>
+      </div>
+
+      <div class="snip-brush-wrap" id="snip-brush-wrap" hidden>
+        <label for="snip-brush-size">Size</label>
+        <input id="snip-brush-size" type="range" min="10" max="90" step="2" value="32" />
+      </div>
+
+      <div class="snip-tool-group" role="group" aria-label="Include or exclude mode">
+        <button type="button" class="snip-mode-btn mode-include active" data-snip-mode="include" title="Keep items inside this snip (I)">+ Keep Item</button>
+        <button type="button" class="snip-mode-btn mode-exclude" data-snip-mode="exclude" title="Cut out unwanted clutter like chairs or background poles (E)">&minus; Cut Out</button>
+      </div>
+
+      <label class="snip-check-pill" title="Uses RMBG-1.4 + GrabCut to snap your box or lasso tightly onto real object edges">
+        <input type="checkbox" id="snip-smart-snap" checked />
+        <span>Smart AI Snap</span>
+      </label>
+
+      <label class="snip-check-pill" title="Automatically enables Foreground Isolation when applying snips">
+        <input type="checkbox" id="snip-auto-isolate" checked />
+        <span>Isolate Cutout</span>
+      </label>
+
+      <div class="snip-toolbar-actions">
+        <button type="button" class="btn btn-sm btn-accent" id="btn-snip-preview" title="Preview the exact AI-snapped silhouette before building 3D">Preview Cutout</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-snip-undo" title="Undo last snip (Ctrl+Z)">Undo</button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-snip-clear" title="Clear all snips">Clear All</button>
+      </div>
+    </div>
+
+    <div class="snip-canvas-stage" id="snip-canvas-stage">
+      <div class="snip-canvas-wrap" id="snip-canvas-wrap">
+        <img id="snip-source-img" class="snip-source-img" alt="Photo to snip" draggable="false" />
+        <img id="snip-preview-img" class="snip-preview-img" alt="AI cutout preview" draggable="false" hidden />
+        <canvas id="snip-canvas" class="snip-canvas"></canvas>
+      </div>
+    </div>
+
+    <div class="snip-modal-footer">
+      <div class="snip-status-text" id="snip-status-text">
+        Drag a box or draw a lasso around one or more items you want isolated in 3D.
+      </div>
+      <div class="snip-footer-actions">
+        <button type="button" class="btn btn-ghost" id="btn-snip-cancel">Cancel</button>
+        <button type="button" class="btn btn-ghost" id="btn-snip-apply">Apply Selection</button>
+        <button type="button" class="btn btn-primary" id="btn-snip-apply-run">Apply &amp; Reconstruct 3D</button>
+      </div>
+    </div>
+  </section>
+
   <script type="module" src="/static/app.js"></script>
   <script type="module" src="/static/settings-guide.js"></script>
+  <script type="module" src="/static/snip-tool.js"></script>
 </body>
 </html>

@@ -65,6 +65,16 @@ class NodeStatus(BaseModel):
     metrics: NodeMetrics = Field(default_factory=NodeMetrics)
 
 
+class SnipRegion(BaseModel):
+    """Normalized [0, 1] user-drawn snip region selecting or excluding an item."""
+
+    kind: Literal["rect", "lasso", "brush"] = "rect"
+    mode: Literal["include", "exclude"] = "include"
+    bbox: list[float] | None = None
+    points: list[list[float]] | None = None
+    radius: float = Field(default=0.035, ge=0.005, le=0.25)
+
+
 class ReconstructRequest(BaseModel):
     """Parameters controlling a 2D-to-3D reconstruction job."""
 
@@ -78,6 +88,8 @@ class ReconstructRequest(BaseModel):
     isolate_foreground: bool = False
     oblique_synthesis: bool = True
     full_360: bool = False
+    snip_regions: list[SnipRegion] = Field(default_factory=list)
+    snip_smart_snap: bool = True
     ternary_compress: bool = True
     ternary_ecc: bool = False
     export_formats: list[Literal["glb", "obj", "ply"]] = Field(
@@ -137,6 +149,7 @@ class ReconstructResponse(BaseModel):
     full_360: bool = False
     oblique_synthesis: bool = False
     head_yaw_deg: float | None = None
+    snip_region_count: int = 0
     depth_backend: str = ""
     depth_model: str = ""
     segmentation_backend: str | None = None

@@ -30,6 +30,11 @@ from ternary_ai.ai.models import (
     verify_onnx_model,
 )
 from ternary_ai.ai.segmentation import ForegroundSegmenter
+from ternary_ai.ai.snip_selector import (
+    rasterize_snip_regions,
+    refine_snip_selection,
+    render_snip_preview_overlay,
+)
 from ternary_ai.ai.xdna2_npu import (
     XDNA2_QUANT_PROFILES,
     XDNA2QuantProfile,
@@ -75,6 +80,9 @@ __all__ = [
     "list_xdna2_profiles",
     "normalize_depth",
     "quantize_onnx_for_xdna2",
+    "rasterize_snip_regions",
+    "refine_snip_selection",
+    "render_snip_preview_overlay",
     "resolve_cached_model_path",
     "select_onnx_providers",
     "solve_harmonic_interpolation_gpu",

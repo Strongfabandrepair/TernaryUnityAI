@@ -526,6 +526,7 @@ def _extract_clean_foreground_mask(
     fg_subject_mask: np.ndarray | None = None,
     *,
     primary_only: bool = False,
+    user_selected: bool = False,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
     """Obtain a sub-pixel-smooth, depth-purified foreground mask and soft alpha.
 
@@ -533,7 +534,7 @@ def _extract_clean_foreground_mask(
     """
     h, w = depth_grid.shape
     total_px = h * w
-    min_area = max(16, int(total_px * 0.015))
+    min_area = max(16, int(total_px * (0.002 if user_selected else 0.015)))
 
     if fg_subject_mask is not None:
         m = np.clip(np.asarray(fg_subject_mask, dtype=np.float32), 0.0, 1.0)
@@ -543,20 +544,23 @@ def _extract_clean_foreground_mask(
         m_smooth = _blur_2d(m, sigma=max(0.85, min(h, w) / 420.0))
         fg_raw = m_smooth >= 0.48
         fg_frac = float(fg_raw.mean())
-        if 0.02 <= fg_frac <= 0.90:
+        min_frac = 0.002 if user_selected else 0.02
+        if min_frac <= fg_frac <= 0.94:
             fg_med = float(np.median(depth_grid[fg_raw]))
             bg_med = float(np.median(depth_grid[~fg_raw])) if np.any(~fg_raw) else 0.0
-            if primary_only or (fg_med - bg_med) >= max(0.06, discontinuity_threshold * 0.85):
+            if user_selected or primary_only or (fg_med - bg_med) >= max(0.06, discontinuity_threshold * 0.85):
                 clean_b = _purify_foreground_mask_with_depth(
                     fg_raw,
                     depth_grid,
                     discontinuity_threshold,
                     min_area=min_area,
-                    primary_only=primary_only,
+                    primary_only=(primary_only and not user_selected),
                 )
-                if float(clean_b.mean()) >= 0.015:
+                if float(clean_b.mean()) >= min_frac:
                     alpha_clean = _blur_2d(clean_b.astype(np.float32), sigma=1.4)
                     return clean_b, alpha_clean
+                if user_selected and float(fg_raw.mean()) >= min_frac:
+                    return fg_raw.astype(bool), _blur_2d(fg_raw.astype(np.float32), sigma=1.2)
 
     # Fallback: Depth-cliff + Otsu segmentation (offline/unit-test path)
     pos_vals = depth_grid[ternary_grid > 0]
@@ -1875,6 +1879,7 @@ class MeshBuilder:
         use_open3d_poisson: bool = False,
         oblique_synthesis: bool = True,
         full_360: bool = False,
+        user_selected_mask: bool = False,
     ) -> MeshBuildResult:
         """Reconstruct a seamless 3D PBR mesh and write artifacts to ``output_dir``."""
         import trimesh
@@ -2041,18 +2046,20 @@ class MeshBuilder:
                 ternary_grid,
                 discontinuity_threshold,
                 fg_subject_mask=mask_grid,
-                primary_only=True,
+                primary_only=(not user_selected_mask),
+                user_selected=user_selected_mask,
             )
             if fg_mask_grid is not None:
                 use_layered_ldm = True
                 include_background = False
-        elif raw_cliff_faces > 0 and discontinuity_threshold < 0.45:
+        elif (raw_cliff_faces > 0 or user_selected_mask) and discontinuity_threshold < 0.45:
             fg_mask_grid, fg_alpha_smooth = _extract_clean_foreground_mask(
                 depth_clamped,
                 ternary_grid,
                 discontinuity_threshold,
                 fg_subject_mask=fg_subject_mask,
                 primary_only=False,
+                user_selected=user_selected_mask,
             )
             if fg_mask_grid is not None:
                 use_layered_ldm = True

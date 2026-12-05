@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -40,6 +41,7 @@ from ternary_ai.distributed.schemas import (
     NodeStatus,
     ReconstructRequest,
     ReconstructResponse,
+    SnipRegion,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -337,6 +339,8 @@ def create_app(
         isolate_foreground: bool = Form(default=False),
         oblique_synthesis: bool = Form(default=True),
         full_360: bool = Form(default=False),
+        snip_regions: str | None = Form(default=None),
+        snip_smart_snap: bool = Form(default=True),
         ternary_compress: bool = Form(default=True),
         ternary_ecc: bool = Form(default=False),
         export_formats: str = Form(default="glb,obj,ply"),
@@ -344,6 +348,14 @@ def create_app(
         raw = await file.read()
         if not raw:
             raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+        parsed_snips: list[SnipRegion] = []
+        if snip_regions:
+            try:
+                raw_snips = json.loads(snip_regions)
+                if isinstance(raw_snips, list):
+                    parsed_snips = [SnipRegion.model_validate(item) for item in raw_snips]
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid snip_regions JSON: {exc}") from exc
         req = ReconstructRequest(
             quality=quality,  # type: ignore[arg-type]
             routing_policy=routing_policy,  # type: ignore[arg-type]
@@ -355,6 +367,8 @@ def create_app(
             isolate_foreground=isolate_foreground,
             oblique_synthesis=oblique_synthesis,
             full_360=full_360,
+            snip_regions=parsed_snips,
+            snip_smart_snap=snip_smart_snap,
             ternary_compress=ternary_compress,
             ternary_ecc=ternary_ecc,
             export_formats=_parse_export_formats(export_formats),  # type: ignore[arg-type]
@@ -364,6 +378,36 @@ def create_app(
         if res.status == "failed":
             raise HTTPException(status_code=500, detail=res.error or "Reconstruction failed")
         return res
+
+    @app.post("/api/v1/snip/preview")
+    async def api_snip_preview(
+        file: UploadFile = File(...),
+        snip_regions: str = Form(...),
+        snip_smart_snap: bool = Form(default=True),
+    ) -> Response:
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+        try:
+            raw_snips = json.loads(snip_regions)
+            parsed_snips = [
+                SnipRegion.model_validate(item)
+                for item in (raw_snips if isinstance(raw_snips, list) else [])
+            ]
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid snip_regions JSON: {exc}") from exc
+        png_bytes, backend, coverage, elapsed_ms = await job_scheduler.preview_snip(
+            raw, parsed_snips, smart_snap=snip_smart_snap
+        )
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={
+                "X-Snip-Backend": backend,
+                "X-Snip-Coverage": f"{coverage:.4f}",
+                "X-Snip-Ms": f"{elapsed_ms:.1f}",
+            },
+        )
 
     @app.post("/api/v1/batch", response_model=BatchResult)
     async def api_batch(
@@ -510,6 +554,36 @@ def create_app(
         if res.status == "failed":
             raise HTTPException(status_code=500, detail=res.error or "Reconstruction failed")
         return res
+
+    @app.post("/api/v1/samples/{name}/snip/preview")
+    async def api_sample_snip_preview(
+        name: str,
+        body: dict[str, Any] = Body(...),
+    ) -> Response:
+        path = _resolve_sample_path(name)
+        if path is None:
+            raise HTTPException(status_code=404, detail=f"Sample '{name}' not found")
+        raw_snips = body.get("snip_regions", [])
+        smart_snap = bool(body.get("snip_smart_snap", True))
+        try:
+            parsed_snips = [
+                SnipRegion.model_validate(item)
+                for item in (raw_snips if isinstance(raw_snips, list) else [])
+            ]
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid snip_regions: {exc}") from exc
+        png_bytes, backend, coverage, elapsed_ms = await job_scheduler.preview_snip(
+            path.read_bytes(), parsed_snips, smart_snap=smart_snap
+        )
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={
+                "X-Snip-Backend": backend,
+                "X-Snip-Coverage": f"{coverage:.4f}",
+                "X-Snip-Ms": f"{elapsed_ms:.1f}",
+            },
+        )
 
     # ── Balanced-Ternary Core Live Benchmark ─────────────────────────────────
 

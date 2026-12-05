@@ -163,6 +163,20 @@ export const HELP_ENTRIES = {
     ],
     tip: "When your Beelink SER9 edge node is online in Auto mode, background removal runs in parallel so it adds almost zero wait time!",
   },
+  snip_tool: {
+    section: "workflow",
+    tag: "Item Snip",
+    title: "Snip Items to Isolate (Box / Lasso / Brush)",
+    summary:
+      "Lets you draw boxes, freeform lassos, or brush strokes directly on your photo to pick the exact person or item(s) you want isolated from the background—or cut out unwanted clutter like a chair or background pole.",
+    cases: [
+      "<strong>+ Keep Item (Box / Lasso / Brush):</strong> Select one or more specific items—even background objects that automatic cutout skips.",
+      "<strong>&minus; Cut Out:</strong> Erase unwanted neighboring objects (such as a lawn chair behind an elbow or a second person) so they stay out of your 3D cutout.",
+      "<strong>Smart AI Snap ON (Recommended):</strong> Automatically snaps your rough box or lasso tightly onto real hair, limb, and object edges using RMBG-1.4 + GrabCut.",
+      "<strong>Preview Cutout:</strong> See a dimmed-background + cyan-outline preview of the exact isolated mask before generating the 3D mesh.",
+    ],
+    tip: "Press B (Box), L (Lasso), P (Brush), I (Keep), E (Cut Out), or Ctrl+Z (Undo) inside the Snipping Tool modal.",
+  },
   oblique_synthesis: {
     section: "mesh",
     tag: "3DMM Unwrap",
