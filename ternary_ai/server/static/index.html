@@ -3,11 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TernaryUnityAI v2 Studio — Distributed 2D-to-3D Spatial AI</title>
+  <title>TernaryUnityAI v2.2 Studio — Precision 2D-to-3D Spatial Atelier</title>
   <meta name="description" content="Distributed 2D-to-3D Spatial AI Studio powered by RTX 5070 GPU, AMD Ryzen AI NPU, and Balanced Ternary Core." />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500;600&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/styles.css" />
   <script type="importmap">
     {
@@ -36,9 +39,9 @@
       <div>
         <div class="brand-title">
           <span>TernaryUnityAI</span>
-          <span class="version-badge">v2.0 Studio</span>
+          <span class="version-badge">v2.2 Studio</span>
         </div>
-        <div class="brand-sub">Turn any 2D photo into an interactive 3D model &bull; RTX GPU + Edge NPU + Balanced Ternary</div>
+        <div class="brand-sub">Precision 2D-to-3D Spatial Atelier &bull; RTX GPU + Edge NPU + Balanced Ternary</div>
       </div>
     </div>
 
@@ -55,15 +58,33 @@
         aria-haspopup="dialog"
         aria-controls="guide-drawer"
       >
-        <span class="btn-icon guide-icon" aria-hidden="true">?</span> Settings Guide
+        <svg class="ui-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M4 3.5h9.5a2.5 2.5 0 0 1 2.5 2.5v10.5H6.5A2.5 2.5 0 0 0 4 19V3.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M4 16.5A2.5 2.5 0 0 1 6.5 14H16M7.5 7.5h5M7.5 10.5h3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span>Settings Guide</span>
       </button>
       <button id="btn-probe" class="btn btn-secondary" type="button" title="Check whether your RTX desktop and Beelink SER9 mini-PC are online right now">
-        <span class="btn-icon">&#8635;</span> Probe Nodes
+        <svg class="ui-svg ui-svg-spin-hover" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="6.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2.5"/>
+          <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
+          <path d="M10 3.5V1.8M10 18.2v-1.7M3.5 10H1.8M18.2 10h-1.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        <span>Probe Nodes</span>
       </button>
       <button id="btn-benchmark-top" class="btn btn-secondary" type="button" title="Run a quick speed &amp; error-correction test of the Balanced Ternary math engine">
-        <span class="btn-icon">&#9889;</span> Ternary Benchmark
+        <svg class="ui-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M10 2.2 16.8 6v8L10 17.8 3.2 14V6L10 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          <path d="M10.8 6.2 7.6 10.6h2.7l-.9 3.4 3.4-4.6H10l.8-3.2Z" fill="currentColor"/>
+        </svg>
+        <span>Ternary Benchmark</span>
       </button>
-      <a class="btn btn-ghost" href="/docs" target="_blank" rel="noopener" title="Open interactive developer REST API documentation">API Docs</a>
+      <a class="btn btn-ghost" href="/docs" target="_blank" rel="noopener" title="Open interactive developer REST API documentation">
+        <svg class="ui-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M7 6.5 3.5 10 7 13.5M13 6.5 16.5 10 13 13.5M11.2 4.8 8.8 15.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>API Docs</span>
+      </a>
     </div>
   </header>
 
@@ -72,12 +93,21 @@
     <!-- Primary Node: cyberpowerpc -->
     <article class="node-card glass" id="card-primary" title="Your main desktop workstation — handles high-detail AI depth and 3D mesh building on the RTX 5070">
       <div class="node-header">
-        <div>
-          <div class="node-title">
-            <span class="node-role-tag role-primary">PRIMARY</span>
-            <span id="primary-name">cyberpowerpc</span>
+        <div class="node-ident">
+          <div class="hw-emblem hw-emblem-gpu" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <rect x="6" y="6" width="12" height="12" rx="2.5" stroke="currentColor" stroke-width="1.7"/>
+              <rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="currentColor"/>
+              <path d="M9 2.8v2.4M15 2.8v2.4M9 18.8v2.4M15 18.8v2.4M2.8 9h2.4M2.8 15h2.4M18.8 9h2.4M18.8 15h2.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
           </div>
-          <div class="node-hw" id="primary-hw">Intel i9-14900F + NVIDIA RTX 5070 12GB</div>
+          <div>
+            <div class="node-title">
+              <span class="node-role-tag role-primary">PRIMARY GPU</span>
+              <span id="primary-name">cyberpowerpc</span>
+            </div>
+            <div class="node-hw" id="primary-hw">Intel i9-14900F + NVIDIA RTX 5070 12GB</div>
+          </div>
         </div>
         <div class="node-badges">
           <span class="status-pill pill-online" id="primary-status-pill">
@@ -126,12 +156,21 @@
     <!-- Edge Node: microdesktop -->
     <article class="node-card glass" id="card-edge" title="Your quiet Beelink SER9 helper mini-PC — runs fast AI offload and background cutout tasks in parallel">
       <div class="node-header">
-        <div>
-          <div class="node-title">
-            <span class="node-role-tag role-edge">EDGE NPU</span>
-            <span id="edge-name">microdesktop</span>
+        <div class="node-ident">
+          <div class="hw-emblem hw-emblem-npu" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <polygon points="12,3 20,7.6 20,16.4 12,21 4,16.4 4,7.6" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+              <circle cx="12" cy="12" r="2.4" fill="currentColor"/>
+              <path d="M12 3v6.5M20 16.4l-5.6-3.2M4 16.4l5.6-3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
           </div>
-          <div class="node-hw" id="edge-hw">Beelink SER9 &bull; Ryzen AI 9 HX 370 (NPU/DirectML)</div>
+          <div>
+            <div class="node-title">
+              <span class="node-role-tag role-edge">EDGE NPU</span>
+              <span id="edge-name">microdesktop</span>
+            </div>
+            <div class="node-hw" id="edge-hw">Beelink SER9 &bull; Ryzen AI 9 HX 370 (NPU/DirectML)</div>
+          </div>
         </div>
         <div class="node-badges">
           <span class="status-pill pill-offline" id="edge-status-pill">
@@ -183,7 +222,13 @@
             <canvas id="input-snip-mini-overlay" class="input-snip-mini-overlay" aria-hidden="true"></canvas>
           </div>
           <div id="drop-placeholder" class="drop-placeholder">
-            <div class="drop-icon">&#128444;</div>
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none">
+                <rect x="4" y="6" width="28" height="24" rx="4" stroke="currentColor" stroke-width="1.7"/>
+                <circle cx="12.5" cy="14" r="2.6" stroke="currentColor" stroke-width="1.6"/>
+                <path d="m7 26 7.5-7.5 4.8 4.6 3.5-3.4 6.2 6.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </div>
             <div class="drop-title">Drop 2D photo here</div>
             <div class="drop-sub">or click to browse local files</div>
           </div>
@@ -198,7 +243,11 @@
             disabled
             title="Use Box, Freeform Lasso, or Brush to pick specific items in the photo to isolate from the background"
           >
-            <span class="snip-icon" aria-hidden="true">&#9986;</span>
+            <svg class="ui-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="5.5" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+              <circle cx="5.5" cy="14.5" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M7.3 6.8 16.5 14M7.3 13.2 16.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
             <span>Snip Items to Isolate</span>
             <span class="snip-count-badge" id="snip-count-badge" hidden>0</span>
           </button>
@@ -262,19 +311,42 @@
 
           <div class="preset-grid" id="preset-grid" role="group" aria-label="Choose a use-case preset">
             <button type="button" class="preset-chip" data-preset="portrait" title="Lifelike faces &amp; people with smooth geometry and zero holes">
-              <span class="preset-chip-name">Natural Portrait</span>
+              <span class="preset-chip-head">
+                <svg class="preset-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="10" cy="7.2" r="3.4" stroke="currentColor" stroke-width="1.6"/>
+                  <path d="M4.2 16.8c.8-3 3-4.6 5.8-4.6s5 1.6 5.8 4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+                <span class="preset-chip-name">Natural Portrait</span>
+              </span>
               <span class="preset-chip-sub">Faces &bull; Zero holes</span>
             </button>
             <button type="button" class="preset-chip" data-preset="scene" title="Full rooms, interiors, and landscapes with natural depth">
-              <span class="preset-chip-name">Room / Landscape</span>
+              <span class="preset-chip-head">
+                <svg class="preset-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <rect x="3" y="4" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="m4 14 4.2-4.2 3.2 3 2.2-2.2L16.5 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span class="preset-chip-name">Room / Landscape</span>
+              </span>
               <span class="preset-chip-sub">Full scenery depth</span>
             </button>
-            <button type="button" class="preset-chip" data-preset="prop" title="Removes the background to build a floating 3D product or VR prop">
-              <span class="preset-chip-name">Isolated 3D Prop</span>
-              <span class="preset-chip-sub">Cutout for VR / 3D</span>
+            <button type="button" class="preset-chip" data-preset="prop" title="Removes the background to build a floating 360° 3D product or VR prop">
+              <span class="preset-chip-head">
+                <svg class="preset-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 3.2 16 6.6v6.8L10 16.8 4 13.4V6.6L10 3.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                  <path d="M10 10v6.8M10 10l6-3.4M10 10 4 6.6" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                </svg>
+                <span class="preset-chip-name">Isolated 3D Prop</span>
+              </span>
+              <span class="preset-chip-sub">360&deg; Cutout for VR</span>
             </button>
             <button type="button" class="preset-chip" data-preset="draft" title="Fastest rough preview for rapid experimenting">
-              <span class="preset-chip-name">Quick Draft</span>
+              <span class="preset-chip-head">
+                <svg class="preset-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M11.4 2.8 5.2 11h4.6l-1.2 6.2 6.2-8.2h-4.6l1.2-6.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                </svg>
+                <span class="preset-chip-name">Quick Draft</span>
+              </span>
               <span class="preset-chip-sub">Fastest preview</span>
             </button>
           </div>
@@ -429,6 +501,10 @@
 
         <button id="btn-reconstruct" class="btn btn-primary btn-full" type="button">
           <span id="btn-reconstruct-spinner" class="spinner" style="display:none;"></span>
+          <svg class="ui-svg btn-primary-prism" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <polygon points="10,2.2 17,6.2 17,13.8 10,17.8 3,13.8 3,6.2" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M10 10v7.8M10 10l7-3.8M10 10 3 6.2" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
           <span id="btn-reconstruct-label">Generate 3D PBR Mesh</span>
         </button>
 
@@ -458,56 +534,80 @@
               class="tab-btn active"
               data-tab="viewport"
               title="Interactive 3D preview — drag to orbit, right-drag to pan, scroll to zoom"
-            >3D Mesh Viewport</button>
+            >
+              <svg class="tab-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M9 2 15.2 5.6v6.8L9 16l-6.2-3.6V5.6L9 2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 9v7M9 9l6.2-3.4M9 9 2.8 5.6" stroke="currentColor" stroke-width="1.4"/></svg>
+              <span>3D Viewport</span>
+            </button>
             <button
               type="button"
               class="tab-btn"
               data-tab="depth"
               title="Distance heat-map — brighter/warmer colors are closer to the camera, darker/cooler colors are farther away"
-            >Depth Map</button>
+            >
+              <svg class="tab-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M9 2.5 15.5 6 9 9.5 2.5 6 9 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.5 9.2 9 12.7l6.5-3.5M2.5 12.4 9 15.9l6.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Depth Map</span>
+            </button>
             <button
               type="button"
               class="tab-btn"
               data-tab="normal"
               title="Surface-angle lighting map — tells Unity, Blender, and Three.js how light reflects off fine 3D curves"
-            >PBR Normal Map</button>
+            >
+              <svg class="tab-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M9 9V4.4M9 9l3.8 2.2M9 9 5.2 11.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              <span>Normal Map</span>
+            </button>
             <button
               type="button"
               class="tab-btn"
               data-tab="ternary"
               title="Shows where the Balanced Ternary (-1, 0, +1) engine keeps smooth surfaces vs splits sharp foreground/background cliffs"
-            >Ternary Mask (-1/0/+1)</button>
+            >
+              <svg class="tab-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><rect x="2.5" y="3.5" width="3.5" height="11" rx="1" stroke="currentColor" stroke-width="1.4"/><rect x="7.25" y="3.5" width="3.5" height="11" rx="1" fill="currentColor" fill-opacity="0.32" stroke="currentColor" stroke-width="1.4"/><rect x="12" y="3.5" width="3.5" height="11" rx="1" stroke="currentColor" stroke-width="1.4"/></svg>
+              <span>Ternary Mask</span>
+            </button>
             <button
               type="button"
               class="tab-btn"
               data-tab="telemetry"
               title="Stage-by-stage timing across RTX GPU &amp; Edge NPU, 5-trit compression ratios, and live Ternary Core benchmarks"
-            >Pipeline &amp; Ternary Stats</button>
+            >
+              <svg class="tab-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M2.5 10.5h3l2-5.5 3 8 2-4.5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Stats &amp; Telemetry</span>
+            </button>
           </nav>
 
           <div class="export-bar" id="export-bar">
-            <span class="export-label">Export:</span>
+            <span class="export-label">Export</span>
             <a
               id="dl-glb"
               class="btn btn-sm btn-accent disabled"
               href="#"
               download
               title="GLB (glTF 2.0) — All-in-one 3D mesh with textures &amp; PBR materials. Best for Unity, Meta Quest 3, VR/AR, and Web."
-            >GLB</a>
+            >
+              <svg class="dl-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2v7.2m0 0L5.2 6.8M8 9.4l2.8-2.6M3 12.2h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>GLB</span>
+            </a>
             <a
               id="dl-obj"
               class="btn btn-sm btn-secondary disabled"
               href="#"
               download
               title="OBJ (Wavefront) — Universal 3D modeling geometry. Best for Blender, Maya, Cinema 4D, and ZBrush."
-            >OBJ</a>
+            >
+              <svg class="dl-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2v7.2m0 0L5.2 6.8M8 9.4l2.8-2.6M3 12.2h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>OBJ</span>
+            </a>
             <a
               id="dl-ply"
               class="btn btn-sm btn-secondary disabled"
               href="#"
               download
               title="PLY (Polygon / Point Cloud) — Vertex-colored 3D file. Best for MeshLab, CloudCompare, and 3D scanning workflows."
-            >PLY</a>
+            >
+              <svg class="dl-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.2v7.2m0 0L5.2 6.8M8 9.4l2.8-2.6M3 12.2h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>PLY</span>
+            </a>
             <button
               type="button"
               class="help-btn help-btn-sm"
@@ -529,17 +629,34 @@
             </div>
 
             <div class="viewport-controls">
-              <button type="button" class="vp-btn active" id="vp-rotate" title="Gently spin the 3D model automatically (turn off to inspect a fixed angle)">Auto-Rotate</button>
-              <button type="button" class="vp-btn" id="vp-wireframe" title="Show the underlying 3D triangle grid so you can inspect mesh smoothness">Wireframe</button>
-              <button type="button" class="vp-btn" id="vp-lighting" title="Cycle between Studio, Ternary Neon, and Daylight 3D lighting rigs">Lighting: Studio</button>
-              <button type="button" class="vp-btn" id="vp-reset" title="Snap the 3D camera back to the default front view">Reset Camera</button>
+              <button type="button" class="vp-btn active" id="vp-rotate" title="Gently spin the 3D model automatically (turn off to inspect a fixed angle)">
+                <svg class="vp-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M14.5 9a5.5 5.5 0 1 1-1.6-3.9M14.5 3.5v2.4h-2.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Auto-Rotate</span>
+              </button>
+              <button type="button" class="vp-btn" id="vp-wireframe" title="Show the underlying 3D triangle grid so you can inspect mesh smoothness">
+                <svg class="vp-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><polygon points="9,2.2 15.2,5.8 15.2,12.2 9,15.8 2.8,12.2 2.8,5.8" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.8 5.8 15.2 12.2M15.2 5.8 2.8 12.2M9 2.2v13.6" stroke="currentColor" stroke-width="1.2" opacity="0.8"/></svg>
+                <span>Wireframe</span>
+              </button>
+              <button type="button" class="vp-btn" id="vp-lighting" title="Cycle between Studio, Atelier Rim, and Daylight 3D lighting rigs">
+                <svg class="vp-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="3.2" stroke="currentColor" stroke-width="1.5"/><path d="M9 2.5v1.6M9 13.9v1.6M2.5 9h1.6M13.9 9h1.6M4.4 4.4l1.1 1.1M12.5 12.5l1.1 1.1M13.6 4.4l-1.1 1.1M5.5 12.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                <span id="vp-lighting-label">Lighting: Studio</span>
+              </button>
+              <button type="button" class="vp-btn" id="vp-reset" title="Snap the 3D camera back to the default front view">
+                <svg class="vp-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="5" stroke="currentColor" stroke-width="1.4"/><circle cx="9" cy="9" r="1.4" fill="currentColor"/><path d="M9 1.8v2.2M9 14v2.2M1.8 9H4M14 9h2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                <span>Reset View</span>
+              </button>
             </div>
 
             <div id="viewport-empty" class="viewport-empty">
-              <div class="empty-cube-icon">&#9651;</div>
-              <h3>Interactive PBR 3D Viewport</h3>
-              <p>Pick a Quick Preset, then click a sample scene or drop any 2D photo on the left to build a live 3D model.</p>
-              <p class="empty-controls-hint">Left-drag: Orbit &bull; Right-drag: Pan &bull; Scroll: Zoom</p>
+              <div class="empty-stage-art">
+                <img src="/static/viewport-stage.png" alt="Spatial 3D turntable stage" class="empty-stage-img" onerror="this.style.display='none';" />
+                <div class="empty-stage-reticle" aria-hidden="true"></div>
+              </div>
+              <div class="empty-stage-copy">
+                <h3>Interactive PBR 3D Turntable</h3>
+                <p>Drop a 2D photograph, optionally snip specific items to isolate, or pick a built-in sample scene to sculpt a live 3D mesh.</p>
+                <p class="empty-controls-hint">Left-drag Orbit &bull; Right-drag Pan &bull; Scroll Zoom</p>
+              </div>
             </div>
           </div>
         </div>
@@ -678,7 +795,14 @@
     <div class="snip-modal-header">
       <div class="snip-modal-title-wrap">
         <div class="guide-drawer-eyebrow">Precision Subject &amp; Object Snipping Tool</div>
-        <h2 id="snip-modal-title">&#9986; Select Items to Isolate from Background</h2>
+        <h2 id="snip-modal-title">
+          <svg class="ui-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="5.5" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+            <circle cx="5.5" cy="14.5" r="2.2" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M7.3 6.8 16.5 14M7.3 13.2 16.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span>Select Items to Isolate from Background</span>
+        </h2>
       </div>
       <div class="snip-shortcuts-hint" aria-hidden="true">
         <span><kbd>B</kbd> Box</span>
@@ -691,9 +815,18 @@
 
     <div class="snip-toolbar">
       <div class="snip-tool-group" role="group" aria-label="Snip drawing shape">
-        <button type="button" class="snip-tool-btn active" data-snip-tool="rect" title="Draw rectangle box around an item (B)">&#9634; Box</button>
-        <button type="button" class="snip-tool-btn" data-snip-tool="lasso" title="Draw freeform lasso loop around an item (L)">&#9998; Freeform Lasso</button>
-        <button type="button" class="snip-tool-btn" data-snip-tool="brush" title="Paint or erase with a circular brush (P)">&#9679; Brush</button>
+        <button type="button" class="snip-tool-btn active" data-snip-tool="rect" title="Draw rectangle box around an item (B)">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><rect x="3" y="3.5" width="12" height="11" rx="1.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/></svg>
+          <span>Box</span>
+        </button>
+        <button type="button" class="snip-tool-btn" data-snip-tool="lasso" title="Draw freeform lasso loop around an item (L)">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M5.5 12.2C3 11 2.4 7.6 4.8 5.2c2.5-2.4 7.8-2.4 9.6.3 1.7 2.5-.2 6.2-3.8 7-1.7.4-3.6.3-5.1-.3Zm2.8.5c-.4 1.3-1.3 2.3-2.6 2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span>Lasso</span>
+        </button>
+        <button type="button" class="snip-tool-btn" data-snip-tool="brush" title="Paint or erase with a circular brush (P)">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M13.6 3.2a1.7 1.7 0 0 1 2.4 2.4L9.2 12.4l-3.2.8.8-3.2 6.8-6.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M4.2 14.8c.5-1.2 1.7-1.6 2.8-1.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span>Brush</span>
+        </button>
       </div>
 
       <div class="snip-brush-wrap" id="snip-brush-wrap" hidden>
@@ -702,8 +835,14 @@
       </div>
 
       <div class="snip-tool-group" role="group" aria-label="Include or exclude mode">
-        <button type="button" class="snip-mode-btn mode-include active" data-snip-mode="include" title="Keep items inside this snip (I)">+ Keep Item</button>
-        <button type="button" class="snip-mode-btn mode-exclude" data-snip-mode="exclude" title="Cut out unwanted clutter like chairs or background poles (E)">&minus; Cut Out</button>
+        <button type="button" class="snip-mode-btn mode-include active" data-snip-mode="include" title="Keep items inside this snip (I)">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M9 6.2v5.6M6.2 9h5.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span>Keep Item</span>
+        </button>
+        <button type="button" class="snip-mode-btn mode-exclude" data-snip-mode="exclude" title="Cut out unwanted clutter like chairs or background poles (E)">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M6.2 9h5.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span>Cut Out</span>
+        </button>
       </div>
 
       <label class="snip-check-pill" title="Uses RMBG-1.4 + GrabCut to snap your box or lasso tightly onto real object edges">
@@ -717,8 +856,14 @@
       </label>
 
       <div class="snip-toolbar-actions">
-        <button type="button" class="btn btn-sm btn-accent" id="btn-snip-preview" title="Preview the exact AI-snapped silhouette before building 3D">Preview Cutout</button>
-        <button type="button" class="btn btn-sm btn-ghost" id="btn-snip-undo" title="Undo last snip (Ctrl+Z)">Undo</button>
+        <button type="button" class="btn btn-sm btn-accent" id="btn-snip-preview" title="Preview the exact AI-snapped silhouette before building 3D">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M2.2 9s2.6-4.4 6.8-4.4S15.8 9 15.8 9s-2.6 4.4-6.8 4.4S2.2 9 2.2 9Z" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="9" r="2.1" stroke="currentColor" stroke-width="1.5"/></svg>
+          <span>Preview Cutout</span>
+        </button>
+        <button type="button" class="btn btn-sm btn-ghost" id="btn-snip-undo" title="Undo last snip (Ctrl+Z)">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M5.2 7.2H11a3.8 3.8 0 1 1 0 7.6H7.2M5.2 7.2 7.8 4.6M5.2 7.2l2.6 2.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Undo</span>
+        </button>
         <button type="button" class="btn btn-sm btn-ghost" id="btn-snip-clear" title="Clear all snips">Clear All</button>
       </div>
     </div>

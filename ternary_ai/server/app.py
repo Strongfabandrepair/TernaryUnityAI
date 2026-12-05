@@ -219,9 +219,9 @@ def create_app(
                 await node_registry.stop()
 
     app = FastAPI(
-        title="TernaryUnityAI v2 Studio",
-        description="Distributed 2D-to-3D Spatial AI Pipeline (RTX 5070 + Ryzen AI NPU + Balanced Ternary Core)",
-        version="2.0.0",
+        title="TernaryUnityAI v2.2 Studio",
+        description="Distributed 2D-to-3D Spatial AI Atelier (RTX 5070 + Ryzen AI NPU + Balanced Ternary Core)",
+        version="2.2.0",
         lifespan=lifespan,
     )
 
@@ -277,7 +277,7 @@ def create_app(
         return {
             "status": "ok",
             "service": "TernaryUnityAI",
-            "version": "2.0.0",
+            "version": "2.2.0",
             "primary_node": snap.primary_node_id,
             "edge_available": snap.edge_available,
             "zmq_enabled": bool(zmq_bridge and zmq_bridge.is_running),

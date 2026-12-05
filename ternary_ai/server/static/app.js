@@ -232,42 +232,48 @@ function cycleLighting() {
   if (!state.three.ready) return;
   state.three.lightingMode = (state.three.lightingMode + 1) % 3;
   const [hemi, key, fill, rim, ambient] = state.three.lights;
-  const labels = ["Lighting: Studio", "Lighting: Ternary Neon", "Lighting: Daylight"];
-  $("vp-lighting").textContent = labels[state.three.lightingMode];
+  const labels = ["Lighting: Studio", "Lighting: Atelier Rim", "Lighting: Daylight"];
+  const lblEl = $("vp-lighting-label");
+  if (lblEl) {
+    lblEl.textContent = labels[state.three.lightingMode];
+  } else {
+    $("vp-lighting").textContent = labels[state.three.lightingMode];
+  }
 
   if (state.three.lightingMode === 0) {
     // True-to-life neutral studio lighting
     if (ambient) ambient.intensity = 0.72;
-    hemi.color.setHex(0xf8fafc);
-    hemi.groundColor.setHex(0x94a3b8);
+    hemi.color.setHex(0xf8f6f2);
+    hemi.groundColor.setHex(0x8a8478);
     hemi.intensity = 1.35;
-    key.color.setHex(0xfffcf8);
-    key.intensity = 0.92;
-    fill.color.setHex(0xf1f5f9);
+    key.color.setHex(0xfffaf2);
+    key.intensity = 0.94;
+    fill.color.setHex(0xf3efe8);
     fill.intensity = 0.48;
-    rim.color.setHex(0xffffff);
-    rim.intensity = 0.35;
+    rim.color.setHex(0xfff5e4);
+    rim.intensity = 0.36;
   } else if (state.three.lightingMode === 1) {
-    if (ambient) ambient.intensity = 0.2;
-    hemi.color.setHex(0xdbeafe);
-    hemi.groundColor.setHex(0x0f172a);
-    hemi.intensity = 0.45;
-    key.color.setHex(0x22d3ee);
-    key.intensity = 2.2;
-    fill.color.setHex(0xa855f7);
-    fill.intensity = 1.8;
-    rim.color.setHex(0x34d399);
-    rim.intensity = 1.6;
+    // Dramatic Atelier Rim: warm optical brass key + studio sage counter-rim
+    if (ambient) ambient.intensity = 0.24;
+    hemi.color.setHex(0xefe6d5);
+    hemi.groundColor.setHex(0x161614);
+    hemi.intensity = 0.48;
+    key.color.setHex(0xe8bc74);
+    key.intensity = 2.15;
+    fill.color.setHex(0x4ea87e);
+    fill.intensity = 1.15;
+    rim.color.setHex(0xf5d497);
+    rim.intensity = 1.75;
   } else {
     if (ambient) ambient.intensity = 0.85;
     hemi.color.setHex(0xffffff);
-    hemi.groundColor.setHex(0xcbd5e1);
+    hemi.groundColor.setHex(0xc8c3b8);
     hemi.intensity = 1.45;
     key.color.setHex(0xfffbeb);
     key.intensity = 1.15;
-    fill.color.setHex(0xe0f2fe);
+    fill.color.setHex(0xf4f1ea);
     fill.intensity = 0.55;
-    rim.color.setHex(0xf8fafc);
+    rim.color.setHex(0xfaf8f5);
     rim.intensity = 0.4;
   }
 }

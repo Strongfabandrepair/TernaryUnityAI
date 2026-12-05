@@ -166,9 +166,11 @@ def test_e2e_branding_health_nodes_samples_and_benchmark(tmp_path: Path) -> None
         r_health = client.get("/api/v1/health")
         assert r_health.status_code == 200
         hdata = r_health.json()
+        from ternary_ai import __version__
+
         assert hdata["status"] == "ok"
         assert hdata["service"] == "TernaryUnityAI"
-        assert hdata["version"] == "2.0.0"
+        assert hdata["version"] == __version__
 
         r_nodes = client.get("/api/v1/nodes")
         assert r_nodes.status_code == 200

@@ -1,6 +1,6 @@
-# API Reference — TernaryUnityAI v2.0
+# API Reference — TernaryUnityAI v2.2
 
-TernaryUnityAI v2.0 exposes four interfaces:
+TernaryUnityAI v2.2 exposes four interfaces:
 1. **Primary Orchestrator REST API (`/api/v1/*`)** — default `http://cyberpowerpc:8080` (interactive OpenAPI docs at `/docs`)
 2. **Edge Worker REST API (`/edge/v1/*`)** — default `http://microdesktop:8091`
 3. **Real-Time WebSockets (`/ws/telemetry`, `/ws/unity`)**
@@ -106,10 +106,20 @@ Reconstructs an uploaded 2D image (`multipart/form-data`) into 3D PBR meshes (`.
 | `max_grid` | int | `384` | `64` – `512` | Max mesh grid dimension; when left at `384`, adapts automatically by quality (`fast=256`, `balanced=384`, `high=512`) |
 | `discontinuity_threshold` | float | `0.08` | `0.005` – `0.5` | Balanced-ternary cliff culling threshold |
 | `smooth_iters` | int | `2` | `0` – `10` | Selective Taubin / surface smoothing iterations |
-| `isolate_foreground` | bool | `false` | `true` / `false` | Run foreground alpha matting (parallel on edge when healthy) |
+| `isolate_foreground` | bool | `false` | `true` / `false` | Isolate foreground subject (automatically upgrades edge saliency fallback to local CUDA RMBG-1.4 when cached) |
+| `oblique_synthesis` | bool | `true` | `true` / `false` | 3DMM head-pose fitting + horizontal 3D arc-length UV equalization & symmetry micro-texture synthesis |
+| `full_360` | bool | `false` | `true` / `false` | Synthesize watertight 360° back shell & coherent row-banded rear texture; back-face culls background plane for unobstructed 180° orbits |
+| `snip_regions` | JSON string | `null` | `list[SnipRegion]` | Optional normalized `[0, 1]` user snip regions (`kind`: `rect`/`lasso`/`brush`, `mode`: `include`/`exclude`) selecting specific items to isolate or exclude |
+| `snip_smart_snap` | bool | `true` | `true` / `false` | Snap snip regions tightly to object edges via RMBG-1.4 + OpenCV GrabCut + depth pruning (`false` = exact manual cutout) |
 | `ternary_compress` | bool | `true` | `true` / `false` | Enable 5-trit/byte ternary depth codec & telemetry |
 | `ternary_ecc` | bool | `false` | `true` / `false` | Enable GF(3) SECDED single-trit correction + double-trit detection |
 | `export_formats` | string | `"glb,obj,ply"` | Comma-separated `glb`, `obj`, `ply` | Output 3D formats to emit |
+
+#### `POST /api/v1/snip/preview` & `POST /api/v1/samples/{name}/snip/preview`
+Fast interactive cutout preview used by the Web Studio Snipping Tool before running 3D mesh reconstruction. Returns a PNG image showing the dimmed background and optical-brass contour around selected items, with `X-Snip-Backend`, `X-Snip-Coverage`, and `X-Snip-Ms` headers.
+
+#### `GET /api/v1/npu/profiles`
+Lists supported AMD XDNA 2 VitisAI NPU quantization profiles (`xdna2_int8_a16w8`, `xdna2_int8_a8w8`, `xdna2_bf16`, `fp16_dml`) and detected local NPU / Ryzen AI runtime environment.
 
 **Example:**
 

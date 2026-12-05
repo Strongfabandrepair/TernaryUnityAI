@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ternary-unity-ai"
-version = "2.0.0"
+version = "2.2.0"
 description = "Distributed Balanced-Ternary & AI 2D-to-3D PBR Reconstruction Studio for Unity and Meta Quest 3"
 readme = "README.md"
 license = { file = "LICENSE" }

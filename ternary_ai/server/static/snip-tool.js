@@ -56,8 +56,8 @@ function clearPreviewOverlay() {
 
 function drawRegionShape(ctx, r, w, h, isMini = false) {
   const isExclude = r.mode === "exclude";
-  const strokeCol = isExclude ? "#fb7185" : "#22d3ee";
-  const fillCol = isExclude ? "rgba(244, 63, 94, 0.24)" : "rgba(34, 211, 238, 0.20)";
+  const strokeCol = isExclude ? "#dc625e" : "#e8bc74";
+  const fillCol = isExclude ? "rgba(220, 98, 94, 0.24)" : "rgba(232, 188, 116, 0.20)";
   const lw = isMini ? 1.6 : 2.2;
 
   ctx.save();
@@ -109,7 +109,7 @@ function drawRegionShape(ctx, r, w, h, isMini = false) {
   } else if (r.kind === "brush" && Array.isArray(r.points) && r.points.length >= 1) {
     const rad = Math.max(2, (r.radius || 0.035) * Math.min(w, h));
     ctx.setLineDash([]);
-    ctx.strokeStyle = isExclude ? "rgba(244, 63, 94, 0.55)" : "rgba(34, 211, 238, 0.48)";
+    ctx.strokeStyle = isExclude ? "rgba(220, 98, 94, 0.55)" : "rgba(232, 188, 116, 0.48)";
     ctx.fillStyle = ctx.strokeStyle;
     ctx.lineWidth = rad * 2;
     if (r.points.length === 1) {
@@ -147,7 +147,7 @@ function drawRegionBadge(ctx, r, idx, w, h) {
   const tw = ctx.measureText(label).width + 10;
   const rx = Math.max(4, Math.min(w - tw - 4, bx));
   const ry = Math.max(4, Math.min(h - 20, by));
-  ctx.fillStyle = r.mode === "exclude" ? "rgba(190, 18, 60, 0.9)" : "rgba(8, 145, 178, 0.92)";
+  ctx.fillStyle = r.mode === "exclude" ? "rgba(185, 58, 54, 0.94)" : "rgba(184, 134, 56, 0.95)";
   ctx.beginPath();
   ctx.roundRect(rx, ry, tw, 18, 5);
   ctx.fill();
@@ -229,7 +229,7 @@ function renderModalCanvas() {
     ctx.beginPath();
     ctx.arc(snipState.cursorPt[0] * w, snipState.cursorPt[1] * h, rad, 0, Math.PI * 2);
     ctx.lineWidth = 1.6;
-    ctx.strokeStyle = snipState.mode === "exclude" ? "#fb7185" : "#22d3ee";
+    ctx.strokeStyle = snipState.mode === "exclude" ? "#dc625e" : "#e8bc74";
     ctx.stroke();
     ctx.restore();
   }

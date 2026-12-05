@@ -384,16 +384,16 @@ def render_snip_preview_overlay(
         a = cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR)
 
     rgb_f = rgb.astype(np.float32)
-    # Keep selected item crisp & vibrant; dim unselected background to 26% with cool slate tint
-    bg_dim = rgb_f * 0.24 + np.array([10.0, 16.0, 28.0], dtype=np.float32) * 0.76
+    # Keep selected item crisp & vibrant; dim unselected background to 26% with warm darkroom graphite tint
+    bg_dim = rgb_f * 0.24 + np.array([17.0, 18.0, 16.0], dtype=np.float32) * 0.76
     comp = rgb_f * a[:, :, None] + bg_dim * (1.0 - a[:, :, None])
 
-    # Crisp 2px cyan silhouette contour around selected items
+    # Crisp 2px optical-brass silhouette contour around selected items
     bin_u8 = (a >= 0.45).astype(np.uint8) * 255
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     edge = cv2.dilate(bin_u8, k) - cv2.erode(bin_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
     edge_f = np.clip(edge.astype(np.float32) / 255.0, 0.0, 1.0)[:, :, None]
-    cyan = np.array([34.0, 211.0, 238.0], dtype=np.float32)
-    comp = comp * (1.0 - 0.85 * edge_f) + cyan * (0.85 * edge_f)
+    brass = np.array([232.0, 188.0, 116.0], dtype=np.float32)
+    comp = comp * (1.0 - 0.88 * edge_f) + brass * (0.88 * edge_f)
 
     return np.clip(comp, 0.0, 255.0).astype(np.uint8)
