@@ -456,6 +456,8 @@ function gatherParams() {
     depth_scale: parseFloat($("depth-scale").value),
     discontinuity_threshold: parseFloat($("disc-threshold").value),
     isolate_foreground: $("toggle-foreground").checked,
+    oblique_synthesis: $("toggle-oblique") ? $("toggle-oblique").checked : true,
+    full_360: $("toggle-full360") ? $("toggle-full360").checked : false,
     ternary_compress: $("toggle-ternary").checked,
     ternary_ecc: $("toggle-ecc").checked,
   };

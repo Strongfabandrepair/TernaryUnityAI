@@ -69,6 +69,7 @@ class EdgeWorkerState:
         api_key: str | None = None,
         depth_estimator: Any | None = None,
         segmenter: Any | None = None,
+        npu_profile: str | None = None,
     ) -> None:
         self.models_dir = models_dir or Path(
             os.environ.get("TERNARY_MODELS_DIR", "models")
@@ -78,6 +79,7 @@ class EdgeWorkerState:
             if api_key is not None
             else (os.environ.get("TERNARY_EDGE_API_KEY") or None)
         )
+        self.npu_profile = npu_profile or os.environ.get("TERNARY_NPU_PROFILE") or "auto"
         self.telemetry = HardwareTelemetryCollector()
         self._depth_estimator = depth_estimator
         self._segmenter = segmenter
@@ -91,7 +93,10 @@ class EdgeWorkerState:
         from ternary_ai.ai.depth_onnx import ONNXDepthEstimator
 
         try:
-            self._depth_estimator = ONNXDepthEstimator(models_dir=self.models_dir)
+            self._depth_estimator = ONNXDepthEstimator(
+                models_dir=self.models_dir,
+                npu_profile=self.npu_profile,
+            )
         except TypeError:
             self._depth_estimator = ONNXDepthEstimator()
         model_label = getattr(
@@ -128,6 +133,7 @@ def create_edge_app(
     api_key: str | None = None,
     depth_estimator: Any | None = None,
     segmenter: Any | None = None,
+    npu_profile: str | None = None,
 ) -> FastAPI:
     """Create the lightweight FastAPI app for the ``microdesktop`` edge worker."""
     state = EdgeWorkerState(
@@ -135,6 +141,7 @@ def create_edge_app(
         api_key=api_key,
         depth_estimator=depth_estimator,
         segmenter=segmenter,
+        npu_profile=npu_profile,
     )
 
     app = FastAPI(
@@ -154,15 +161,22 @@ def create_edge_app(
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        from ternary_ai.ai.xdna2_npu import detect_xdna2_environment, get_xdna2_profile
+
         metrics = state.telemetry.collect(
             include_gpu=False,
             loaded_models=state.loaded_models,
             active_onnx_provider=state.active_provider(),
         )
+        xdna_env = detect_xdna2_environment()
+        resolved_prof = get_xdna2_profile(state.npu_profile)
         data = metrics.model_dump()
         data["status"] = "ok"
         data["role"] = "edge"
         data["auth_enabled"] = bool(state.api_key)
+        data["npu_profile"] = resolved_prof.name
+        data["xdna2_ready"] = bool(xdna_env.get("xdna2_ready", False))
+        data["supported_npu_profiles"] = xdna_env.get("supported_profiles", [])
         return data
 
     @app.post(

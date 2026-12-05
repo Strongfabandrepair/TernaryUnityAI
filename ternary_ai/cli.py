@@ -64,9 +64,14 @@ def _cmd_edge(args: argparse.Namespace) -> int:
     from ternary_ai.distributed.edge_server import create_edge_app
 
     models_dir = Path(args.models_dir) if args.models_dir else None
-    app = create_edge_app(models_dir=models_dir, api_key=args.api_key)
+    app = create_edge_app(
+        models_dir=models_dir,
+        api_key=args.api_key,
+        npu_profile=getattr(args, "npu_profile", None),
+    )
     print(
-        f"[TernaryUnityAI Edge] Starting lightweight ONNX worker on http://{args.host}:{args.port}"
+        f"[TernaryUnityAI Edge] Starting lightweight ONNX worker on http://{args.host}:{args.port} "
+        f"(npu_profile={getattr(args, 'npu_profile', 'auto')})"
     )
     uvicorn.run(app, host=args.host, port=int(args.port), log_level=args.log_level)
     return 0
@@ -105,6 +110,8 @@ async def _run_reconstruct_async(args: argparse.Namespace) -> int:
             depth_scale=args.depth_scale,
             discontinuity_threshold=args.discontinuity_threshold,
             isolate_foreground=args.isolate_foreground,
+            oblique_synthesis=not getattr(args, "no_oblique_synthesis", False),
+            full_360=bool(getattr(args, "full_360", False)),
             ternary_compress=not args.no_ternary,
             ternary_ecc=args.ecc,
             source_name=image_path.name,
@@ -252,6 +259,14 @@ async def _run_doctor_async(args: argparse.Namespace) -> int:
     finally:
         await registry.stop()
 
+    # Inspect XDNA 2 NPU environment
+    try:
+        from ternary_ai.ai.xdna2_npu import detect_xdna2_environment
+
+        report["xdna2"] = detect_xdna2_environment()
+    except Exception as exc:
+        report["xdna2"] = {"error": str(exc)}
+
     # Inspect models
     try:
         from ternary_ai.ai.models import list_models
@@ -278,6 +293,11 @@ async def _run_doctor_async(args: argparse.Namespace) -> int:
         f"Hardware:    CPU {metrics.cpu_cores_physical}C/{metrics.cpu_cores_logical}T ({metrics.cpu_percent}%) | RAM {metrics.ram_used_gb}/{metrics.ram_total_gb} GB | VRAM {metrics.gpu_vram_used_mb}/{metrics.gpu_vram_total_mb} MB"
     )
     print(f"ONNX Runtime:{metrics.onnx_providers}")
+    xdna = report.get("xdna2") or {}
+    if isinstance(xdna, dict) and "recommended_profile" in xdna:
+        print(
+            f"XDNA 2 NPU:  ready={xdna.get('xdna2_ready')} | recommended={xdna.get('recommended_profile')} | profiles={','.join(xdna.get('supported_profiles', []))}"
+        )
     edge = report["edge_probe"]
     print(
         f"Edge Node:   {edge['node_id']} -> {edge['status']} (circuit={edge['circuit_state']}, endpoint={edge['active_endpoint']}, rtt={edge['rtt_ms']} ms)"
@@ -303,6 +323,34 @@ def _cmd_download_models(args: argparse.Namespace) -> int:
         if path.is_file() and path.suffix.lower() == ".onnx":
             info = verify_onnx_model(path)
             print(f"  -> Verified ONNX: {json.dumps(info)}")
+    return 0
+
+
+def _cmd_quantize_npu(args: argparse.Namespace) -> int:
+    from ternary_ai.ai.models import ensure_model
+    from ternary_ai.ai.xdna2_npu import get_xdna2_profile, quantize_onnx_for_xdna2
+
+    cfg = _load_cfg(args.config)
+    models_dir = Path(args.models_dir) if args.models_dir else Path(cfg.models_dir)
+    profile = get_xdna2_profile(args.profile)
+
+    if args.input:
+        src = Path(args.input)
+    else:
+        src = ensure_model("depth-v2-small-onnx-fp32", models_dir)
+
+    if args.output:
+        dst = Path(args.output)
+    else:
+        dst = models_dir / profile.model_key / "onnx" / f"model_{profile.name}.onnx"
+
+    res = quantize_onnx_for_xdna2(
+        src,
+        dst,
+        profile_name=profile.name,
+        dry_run=args.dry_run,
+    )
+    print(json.dumps(res, indent=2))
     return 0
 
 
@@ -339,6 +387,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_edge.add_argument("--port", type=int, default=8091)
     p_edge.add_argument("--models-dir", default=None)
     p_edge.add_argument("--api-key", default=None, help="Optional X-Ternary-Key secret")
+    p_edge.add_argument(
+        "--npu-profile",
+        default="auto",
+        choices=["auto", "xdna2_int8_a16w8", "xdna2_int8_a8w8", "xdna2_bf16", "fp16_dml"],
+        help="AMD XDNA 2 NPU / DirectML quantization profile",
+    )
     p_edge.add_argument("--log-level", default="info")
     p_edge.set_defaults(func=_cmd_edge)
 
@@ -350,6 +404,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--depth-scale", type=float, default=1.5)
     p_rec.add_argument("--discontinuity-threshold", type=float, default=0.08)
     p_rec.add_argument("--isolate-foreground", action="store_true")
+    p_rec.add_argument("--full-360", action="store_true", help="Synthesize closed 360-degree watertight volume")
+    p_rec.add_argument("--no-oblique-synthesis", action="store_true", help="Disable 3DMM oblique texture unwrapping")
     p_rec.add_argument("--no-ternary", action="store_true")
     p_rec.add_argument("--ecc", action="store_true", help="Enable SECDED ternary ECC")
     p_rec.add_argument("--output-dir", default=None)
@@ -378,6 +434,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_dl.add_argument("--all", action="store_true", help="Download all registered models")
     p_dl.add_argument("--models-dir", default=None)
     p_dl.set_defaults(func=_cmd_download_models)
+
+    # quantize-npu
+    p_qnpu = sub.add_parser(
+        "quantize-npu",
+        help="Quantize ONNX depth model & generate VAIP config for AMD XDNA 2 NPU",
+    )
+    p_qnpu.add_argument(
+        "--profile",
+        default="xdna2_int8_a16w8",
+        choices=["xdna2_int8_a16w8", "xdna2_int8_a8w8", "xdna2_bf16"],
+        help="Target AMD XDNA 2 quantization profile",
+    )
+    p_qnpu.add_argument("--input", default=None, help="Input ONNX path (defaults to cached depth-v2-small-onnx-fp32)")
+    p_qnpu.add_argument("--output", default=None, help="Output quantized ONNX path")
+    p_qnpu.add_argument("--models-dir", default=None)
+    p_qnpu.add_argument("--dry-run", action="store_true", help="Generate VAIP config & profile manifest without quantizing weights")
+    p_qnpu.set_defaults(func=_cmd_quantize_npu)
 
     # benchmark
     p_bench = sub.add_parser("benchmark", help="Run Balanced Ternary Core benchmark")

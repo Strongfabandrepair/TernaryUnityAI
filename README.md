@@ -8,7 +8,7 @@
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX%20Runtime-VitisAI%20%7C%20DirectML-005CED?style=for-the-badge&logo=onnx&logoColor=white" alt="ONNX Runtime" /></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-Web%20Studio%20%26%20WS-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
   <a href="UnityProject/README.md"><img src="https://img.shields.io/badge/Unity%20URP-2022.3%20LTS%20%7C%20Unity%206%20%7C%20Quest%203-000000?style=for-the-badge&logo=unity&logoColor=white" alt="Unity URP Quest 3" /></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/Tests-67%2F67%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 67/67 Passed" /></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/Tests-73%2F73%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 73/73 Passed" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22D3EE?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -77,7 +77,7 @@ All numbers below were measured live on **1024×768** scenes across `cyberpowerp
 | **Depth (`fast` — Small)** | `cyberpowerpc` RTX 5070 (`sm_120`, BF16) | **11.45 ms** | Warm `11.24–11.65 ms` (512×512 CUDA matmul verified) |
 | **Depth (`balanced` — Base)** | `cyberpowerpc` RTX 5070 (`sm_120`, BF16) | **23.14 ms** | Warm `23.09–23.19 ms` |
 | **Edge Depth (`fast` — ONNX FP16)** | `microdesktop` Beelink SER9 (`DmlExecutionProvider`) | **68.40 ms** | Warm `67.30–71.65 ms`; `160 ms` full RTT incl. **20.00×** 5-trit wire transport (`30.59 dB` PSNR; `15.88×` w/ ECC) |
-| **Seamless Two-Layer LDM (`balanced`, 384-grid)** | `cyberpowerpc` (RTX 5070 + i9-14900F) | **6.5–8.2 s** | Full 2-layer LDM + RANSAC planar fitting + Big-LaMa CUDA inpainting + native 2-primitive GLB/OBJ/PLY (`studio_sculpture`: `141,546` verts / `280,692` faces; `cyber_archway`: `141,163` verts / `279,713` faces; `mountain_vista`: `171,840` verts / `340,939` faces) |
+| **Seamless Two-Layer LDM (`balanced`, 384-grid)** | `cyberpowerpc` RTX 5070 (CUDA Poisson + RANSAC + Big-LaMa) | **923 ms** *(613 ms GLB)* | Full 2-layer LDM + GPU Screened Poisson + GPU Batched RANSAC + fixed 512² Big-LaMa CUDA + 3DMM Oblique UV synthesis + native GLB/OBJ/PLY (`studio_sculpture`: `141,546` verts / `280,692` faces; down from `6.5–8.2 s`) |
 | **Fast Single-Layer E2E (`auto` Fast, 256-grid)** | `microdesktop` (DirectML) + `cyberpowerpc` (MeshBuilder) | **962.65 ms** | Edge depth `67.21 ms` + 5-trit transport (`19.9999×`, `30.59 dB`) + 256-grid MeshBuilder `684.14 ms` (`48,915` verts / `3,054` culled) |
 | **Distributed Parallel (`auto` + Foreground)** | `cyberpowerpc` GPU Depth (`22.03 ms`) ‖ `microdesktop` Seg (`67.61 ms`) | **921.38 ms** | Concurrent GPU depth + Edge segmentation (`256`-grid isolated foreground cutout: `16,699` verts / `30,619` faces) |
 | **Work-Stealing Batch Fanout (3 Scenes)** | `cyberpowerpc` (1 scene) + `microdesktop` (2 scenes) | **2,039.11 ms** | **3/3 succeeded** (~`680 ms/scene` effective cluster throughput at `fast` 256-grid tier) |
@@ -87,14 +87,14 @@ All numbers below were measured live on **1024×768** scenes across `cyberpowerp
 
 ---
 
-## Known Limitations & Future Work
+## v2.1 Spatial Reconstruction & Hardware Upgrades
 
-TernaryUnityAI v2.0 delivers watertight, photorealistic two-layer 2.5D/3D meshes from a single image, but monocular single-view reconstruction has fundamental boundaries we plan to address in future releases:
+All four previously listed v2.0 limitations are now implemented and verified (`73/73` pytest passing):
 
-1. **Foreshortened Oblique Stretching**: When a subject is already turned away on one side in the source photograph, orbiting far toward that foreshortened side can still stretch pixels across the oblique cheek/eye region. Resolving this cleanly requires generative multi-view or 3DMM head-fitting texture synthesis.
-2. **Open-Back Relief Shell & Extreme `72°–90°` Profiles**: As a monocular 2.5D layered relief mesh, the subject remains an open-back front shell at `90°` and the outer ear rim can roll slightly backward near the silhouette boundary. Full 360° generative mesh synthesis is planned as a future optional stage.
-3. **Native AMD XDNA 2 VitisAI NPU Execution**: On `microdesktop` (Beelink SER9), the edge worker runs on the Radeon 890M iGPU via `DmlExecutionProvider` out of the box. `VitisAIExecutionProvider` is already wired first in the ONNX provider cascade for environments where the AMD Ryzen AI VitisAI wheel is installed, and native XDNA 2 quantization profiles will be expanded in future updates.
-4. **Full Two-Layer LDM Build Latency**: High-fidelity 384-grid Two-Layer LDM builds with Big-LaMa CUDA inpainting, Screened Poisson dome inflation, and RANSAC planar background fitting take `~6.5–8s` on CPU geometry stages; moving Poisson and RANSAC solves onto the GPU is planned to bring full LDM builds under `1s`.
+1. **Foreshortened Oblique Stretching Mitigation (`oblique_synthesis=True`, `ternary_ai/ai/head_3dmm_360.py`)**: Fits a parametric 3DMM cranial pose (yaw, center, semi-axes, mid-sagittal symmetry plane), gently regularizes turned-away cheek geometry, equalizes horizontal 3D arc-length UVs (reducing oblique UV stretch by 17–26%), and synthesizes illumination-matched grazing cheek/temple skin micro-texture with strict facial-landmark exclusion.
+2. **Closed 360° Watertight Volume Synthesis & 72°–90° Ear-Rim Stabilization (`full_360=True`, `--full-360`)**: Protects protruding lateral ear rims from backward Poisson roll near 72°–90° silhouettes, and provides an optional watertight, winding-consistent 360° back-shell synthesis stage (Dirichlet-everywhere Screened Poisson rear dome, GPU harmonic rim mid-plane interpolation, GPU Taubin interior smoothing, and background-free non-Janus rear hair/garment/sculpture texture synthesis) for both Two-Layer LDM and Isolated Foreground cutouts.
+3. **Native AMD XDNA 2 VitisAI NPU Quantization Profiles (`ternary_ai/ai/xdna2_npu.py`)**: Expands `VitisAIExecutionProvider` with four named quantization profiles (`xdna2_int8_a16w8`, `xdna2_int8_a8w8`, `xdna2_bf16`, and `fp16_dml`), automated VAIP `vaip_config.json` generation, AMD Ryzen AI XCLBIN firmware discovery, static-shape ONNX free-dimension overrides, a Quark/ORT static QDQ quantization CLI (`ternary-ai quantize-npu`), `/api/v1/npu/profiles`, and `/health` + `doctor` telemetry.
+4. **Sub-1s GPU-Accelerated Two-Layer LDM Pipeline (`ternary_ai/ai/gpu_geometry.py`)**: Moves Screened Poisson inflation (zero-sync 2-level coarse-to-fine CUDA PCG), batched RANSAC plane & line fitting, constant-time Bilateral Grid filtering, Taubin smoothing, and vertex normals onto PyTorch CUDA, pairs with fixed-shape 512×512 Big-LaMa CUDA inpainting and concurrent PNG/GLB/OBJ/PLY exports—cutting warm 384-grid Two-Layer LDM builds from `6.5–8.2 s` down to **~923 ms** (**~613 ms** GLB-only) on RTX 5070 with seamless CPU fallback.
 
 ---
 

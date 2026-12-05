@@ -790,22 +790,42 @@ class DistributedScheduler:
                 elif req.quality == "fast":
                     effective_grid = 256
 
-            mesh_result = await asyncio.to_thread(
-                builder.build,
-                rgb,
-                depth,
-                mask=alpha_mask,
-                fg_subject_mask=fg_subject_mask,
-                depth_scale=req.depth_scale,
-                fov_deg=req.fov_deg,
-                max_grid=effective_grid,
-                discontinuity_threshold=req.discontinuity_threshold,
-                smooth_iters=req.smooth_iters,
-                output_dir=job_dir,
-                job_id=jid,
-                export_formats=tuple(req.export_formats),
-            )
+            try:
+                mesh_result = await asyncio.to_thread(
+                    builder.build,
+                    rgb,
+                    depth,
+                    mask=alpha_mask,
+                    fg_subject_mask=fg_subject_mask,
+                    depth_scale=req.depth_scale,
+                    fov_deg=req.fov_deg,
+                    max_grid=effective_grid,
+                    discontinuity_threshold=req.discontinuity_threshold,
+                    smooth_iters=req.smooth_iters,
+                    output_dir=job_dir,
+                    job_id=jid,
+                    export_formats=tuple(req.export_formats),
+                    oblique_synthesis=req.oblique_synthesis,
+                    full_360=req.full_360,
+                )
+            except TypeError:
+                mesh_result = await asyncio.to_thread(
+                    builder.build,
+                    rgb,
+                    depth,
+                    mask=alpha_mask,
+                    fg_subject_mask=fg_subject_mask,
+                    depth_scale=req.depth_scale,
+                    fov_deg=req.fov_deg,
+                    max_grid=effective_grid,
+                    discontinuity_threshold=req.discontinuity_threshold,
+                    smooth_iters=req.smooth_iters,
+                    output_dir=job_dir,
+                    job_id=jid,
+                    export_formats=tuple(req.export_formats),
+                )
             mesh_ms = (time.perf_counter() - t_mesh) * 1000.0
+            geom_backend = str(getattr(mesh_result, "geometry_backend", "cpu"))
 
             if primary_id not in nodes_used:
                 nodes_used.append(primary_id)
@@ -813,9 +833,9 @@ class DistributedScheduler:
                 StageExecution(
                     stage="mesh_reconstruction",
                     node_id=primary_id,
-                    backend="MeshBuilder-PBR",
+                    backend=f"MeshBuilder-PBR ({geom_backend.upper()})",
                     duration_ms=round(mesh_ms, 2),
-                    detail=f"grid={effective_grid}, formats={','.join(req.export_formats)}",
+                    detail=f"grid={effective_grid}, 360={bool(getattr(mesh_result, 'full_360', False))}, formats={','.join(req.export_formats)}",
                 )
             )
 
@@ -845,6 +865,10 @@ class DistributedScheduler:
                 culled_faces=c_faces,
                 camera_z=getattr(mesh_result, "camera_z", None),
                 fov_deg=float(getattr(mesh_result, "fov_deg", req.fov_deg)),
+                geometry_backend=str(getattr(mesh_result, "geometry_backend", "cpu")),
+                full_360=bool(getattr(mesh_result, "full_360", False)),
+                oblique_synthesis=bool(getattr(mesh_result, "oblique_synthesis", False)),
+                head_yaw_deg=getattr(mesh_result, "head_yaw_deg", None),
                 depth_backend=d_backend,
                 depth_model=d_model,
                 segmentation_backend=seg_backend,

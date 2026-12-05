@@ -14,9 +14,12 @@ param(
     [string]$TargetHost = "microdesktop",
     [string]$RemoteDir = "C:\TernaryUnityAI-Edge",
     [int]$EdgePort = 8091,
+    [ValidateSet("auto", "xdna2_int8_a16w8", "xdna2_int8_a8w8", "xdna2_bf16", "fp16_dml")]
+    [string]$NpuProfile = "auto",
     [string]$ApiKey = $env:TERNARY_EDGE_API_KEY,
     [switch]$SkipInstall,
-    [switch]$StartBackground
+    [switch]$StartBackground,
+    [switch]$InstallService
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,7 +46,8 @@ try {
         pyproject.toml `
         requirements-edge.txt `
         ternary_ai `
-        deployment/install_microdesktop.ps1
+        deployment/install_microdesktop.ps1 `
+        deployment/install_edge_nssm_service.ps1
 } finally {
     Pop-Location
 }
@@ -63,12 +67,28 @@ if (-not $SkipInstall) {
     Write-Host "[4/5] Skipping remote install (-SkipInstall set)." -ForegroundColor DarkGray
 }
 
-# 5. Optionally start edge worker in background and verify /health
-if ($StartBackground) {
-    Write-Host "[5/5] Starting edge worker on port $EdgePort in background ..." -ForegroundColor Yellow
-    $KeyEnvCmd = if ($ApiKey) { "`$env:TERNARY_EDGE_API_KEY='$ApiKey'; " } else { "" }
-    $LaunchCmd = "${KeyEnvCmd}Start-Process -WindowStyle Hidden -WorkingDirectory '$RemoteDir' -FilePath '$RemoteDir\.venv-edge\Scripts\python.exe' -ArgumentList '-m','ternary_ai','edge','--host','0.0.0.0','--port','$EdgePort'"
-    ssh -o BatchMode=yes $TargetHost "powershell -NoProfile -Command `"$LaunchCmd`""
+# 5. Optionally register/restart NSSM Windows service OR start detached background worker
+if ($InstallService) {
+    Write-Host "[5/5] Installing/restarting NSSM service 'TernaryUnityAI-Edge' on port $EdgePort ..." -ForegroundColor Yellow
+    $KeyArg = if ($ApiKey) { " -ApiKey '$ApiKey'" } else { "" }
+    ssh -o BatchMode=yes $TargetHost "powershell -NoProfile -ExecutionPolicy Bypass -File `"$RemoteDir\deployment\install_edge_nssm_service.ps1`" -EdgeDir `"$RemoteDir`" -EdgePort $EdgePort -NpuProfile $NpuProfile$KeyArg"
+} elseif ($StartBackground) {
+    Write-Host "[5/5] Starting detached edge worker on port $EdgePort ..." -ForegroundColor Yellow
+    $KeyEnvLine = if ($ApiKey) { "`$env:TERNARY_EDGE_API_KEY = '$ApiKey'" } else { "" }
+    $RemoteLaunchScript = @"
+$KeyEnvLine
+`$dir = '$RemoteDir'
+`$py  = Join-Path `$dir '.venv-edge\Scripts\python.exe'
+`$out = Join-Path `$dir 'edge_out.log'
+`$err = Join-Path `$dir 'edge_err.log'
+Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { `$_.CommandLine -match 'ternary_ai\s+edge' } | ForEach-Object { Stop-Process -Id `$_.ProcessId -Force -ErrorAction SilentlyContinue }
+`$cmdLine = "cmd.exe /c `"`"`$py`" -m ternary_ai edge --host 0.0.0.0 --port $EdgePort > `"`$out`" 2> `"`$err`"`""
+`$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = `$cmdLine; CurrentDirectory = `$dir }
+if (`$res.ReturnValue -ne 0) { throw "Win32_Process Create failed with ReturnValue=`$(`$res.ReturnValue)" }
+Write-Host "  Spawned detached edge worker PID=`$(`$res.ProcessId)"
+"@
+    $EncodedLaunch = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($RemoteLaunchScript))
+    ssh -o BatchMode=yes $TargetHost "powershell -NoProfile -EncodedCommand $EncodedLaunch"
     Start-Sleep -Seconds 3
 
     Write-Host "  Probing http://${TargetHost}:${EdgePort}/health (bypassing proxy) ..." -ForegroundColor Cyan

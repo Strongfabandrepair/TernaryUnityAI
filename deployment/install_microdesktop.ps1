@@ -11,6 +11,8 @@
 param(
     [string]$PythonVersion = "3.11",
     [int]$EdgePort = 8091,
+    [ValidateSet("auto", "xdna2_int8_a16w8", "xdna2_int8_a8w8", "xdna2_bf16", "fp16_dml")]
+    [string]$NpuProfile = "auto",
     [switch]$UseExistingVitisAI,
     [switch]$ConfigureFirewall,
     [switch]$DownloadEdgeModel
@@ -64,4 +66,4 @@ if ($ConfigureFirewall) {
 }
 
 Write-Host "`nEdge worker setup complete! Launch with:" -ForegroundColor Green
-Write-Host "  .\.venv-edge\Scripts\python.exe -m ternary_ai edge --host 0.0.0.0 --port $EdgePort" -ForegroundColor White
+Write-Host "  .\.venv-edge\Scripts\python.exe -m ternary_ai edge --host 0.0.0.0 --port $EdgePort --npu-profile $NpuProfile" -ForegroundColor White

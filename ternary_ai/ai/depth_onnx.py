@@ -21,7 +21,14 @@ import numpy as np
 from PIL import Image
 
 from ternary_ai.ai.depth_gpu import DepthResult, normalize_depth, to_rgb_uint8
-from ternary_ai.ai.models import default_models_dir, ensure_model, get_model_spec
+from ternary_ai.ai.models import default_models_dir, ensure_model, get_model_spec, resolve_cached_model_path
+from ternary_ai.ai.xdna2_npu import (
+    XDNA2QuantProfile,
+    apply_xdna2_session_options,
+    build_vitisai_provider_options,
+    detect_xdna2_environment,
+    get_xdna2_profile,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +56,16 @@ def _provider_backend_tag(provider: str) -> str:
 def select_onnx_providers(
     preferred: str | None = None,
     cache_dir: Path | str | None = None,
+    *,
+    xdna2_profile: str | None = None,
+    vaip_config_path: Path | str | None = None,
+    model_key: str = "depth-v2-small-onnx",
 ) -> tuple[list[Any], list[str]]:
     """Build an ordered ONNX Runtime provider list based on available hardware.
 
     Returns ``(providers_for_session, available_provider_names)`` where VitisAI
-    entries include a ``cacheDir`` option so XDNA 2 NPU compilation is persisted.
+    entries include XDNA 2 ``config_file``, ``cacheDir``, ``cacheKey``, and ``target``
+    options so XDNA 2 NPU compilation is persisted per quantization profile.
     """
     import onnxruntime as ort
 
@@ -82,16 +94,13 @@ def select_onnx_providers(
     providers: list[Any] = []
     for name in ordered_names:
         if name == "VitisAIExecutionProvider":
-            vitis_cache.mkdir(parents=True, exist_ok=True)
-            providers.append(
-                (
-                    "VitisAIExecutionProvider",
-                    {
-                        "cacheDir": str(vitis_cache),
-                        "cacheKey": "ternary_depth_v2",
-                    },
-                )
+            vitis_opts = build_vitisai_provider_options(
+                vitis_cache,
+                profile_name=xdna2_profile or "xdna2_int8_a16w8",
+                vaip_config_path=vaip_config_path,
+                model_key=model_key,
             )
+            providers.append(("VitisAIExecutionProvider", vitis_opts))
         elif name == "DmlExecutionProvider":
             providers.append(("DmlExecutionProvider", {"device_id": 0}))
         else:
@@ -148,6 +157,8 @@ class ONNXDepthEstimator:
         preferred_provider: str | None = None,
         cache_dir: Path | str | None = None,
         fallback_input_size: tuple[int, int] = (518, 518),
+        npu_profile: str | None = None,
+        vaip_config_path: Path | str | None = None,
     ) -> None:
         self._explicit_model_path = Path(model_path) if model_path is not None else None
         self.model_key = model_key
@@ -155,6 +166,9 @@ class ONNXDepthEstimator:
         self.preferred_provider = preferred_provider
         self.cache_dir = Path(cache_dir) if cache_dir is not None else self.models_dir / ".vitisai_cache"
         self.fallback_input_size = fallback_input_size
+        self.npu_profile_name = npu_profile or "auto"
+        self.vaip_config_path = Path(vaip_config_path) if vaip_config_path is not None else None
+        self._resolved_profile: XDNA2QuantProfile | None = None
 
         self._lock = threading.Lock()
         self._session: Any = None
@@ -227,23 +241,43 @@ class ONNXDepthEstimator:
 
         import onnxruntime as ort
 
+        profile = get_xdna2_profile(self.npu_profile_name)
+        self._resolved_profile = profile
+
         if self._explicit_model_path is not None:
             if not self._explicit_model_path.is_file():
                 raise FileNotFoundError(f"ONNX model file not found: {self._explicit_model_path}")
             model_file = self._explicit_model_path
         else:
-            model_file = ensure_model(self.model_key, self.models_dir)
+            # Prefer a cached model matching the active XDNA 2 profile before falling back to model_key
+            model_file = None
+            candidate_keys = [profile.model_key, *profile.fallback_model_keys, self.model_key]
+            for ck in candidate_keys:
+                try:
+                    cached = resolve_cached_model_path(ck, self.models_dir)
+                except KeyError:
+                    cached = None
+                if cached is not None:
+                    model_file = cached
+                    break
+            if model_file is None:
+                model_file = ensure_model(self.model_key, self.models_dir)
 
         providers, available = select_onnx_providers(
             preferred=self.preferred_provider,
             cache_dir=self.cache_dir,
+            xdna2_profile=profile.name,
+            vaip_config_path=self.vaip_config_path,
+            model_key=self.model_key,
         )
         self._available_providers = available
 
         sess_opts = ort.SessionOptions()
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        if "VitisAIExecutionProvider" in available:
+            apply_xdna2_session_options(sess_opts, profile)
 
-        logger.info("Loading ONNX depth session %s with providers=%s", model_file, providers)
+        logger.info("Loading ONNX depth session %s with providers=%s (profile=%s)", model_file, providers, profile.name)
         session = ort.InferenceSession(
             str(model_file),
             sess_options=sess_opts,
@@ -309,6 +343,7 @@ class ONNXDepthEstimator:
 
     def get_status(self) -> dict[str, Any]:
         """Return runtime diagnostics without forcing a model download."""
+        prof = self._resolved_profile or get_xdna2_profile(self.npu_profile_name)
         return {
             "loaded": self.is_loaded,
             "model_key": self.model_key,
@@ -316,4 +351,6 @@ class ONNXDepthEstimator:
             "active_provider": self.active_provider,
             "available_providers": self.available_providers,
             "input_size": list(self._input_hw),
+            "npu_profile": prof.name,
+            "xdna2": detect_xdna2_environment(),
         }

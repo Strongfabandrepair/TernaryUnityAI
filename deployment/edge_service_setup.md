@@ -57,14 +57,34 @@ The edge worker automatically picks the best available ONNX Runtime execution pr
 
 ---
 
-## Auto-Start on Login (Windows Scheduled Task)
+## Auto-Start on Boot (NSSM Windows Service — Recommended)
 
-To keep the edge worker running automatically on `microdesktop` after reboot:
+To run the edge worker as an automatic, self-healing Windows service on `microdesktop` (starts on boot before login, auto-restarts on failure, 10 MB online log rotation):
+
+### From `cyberpowerpc` over SSH:
+```powershell
+.\deployment\deploy_edge_ssh.ps1 -TargetHost microdesktop -EdgePort 8091 -SkipInstall -InstallService
+```
+
+### Directly on `microdesktop` (Administrator PowerShell):
+```powershell
+.\deployment\install_edge_nssm_service.ps1 -EdgeDir "C:\TernaryUnityAI-Edge" -EdgePort 8091 -NpuProfile auto
+```
+
+Manage the installed `TernaryUnityAI-Edge` service anytime with:
+```powershell
+Get-Service TernaryUnityAI-Edge
+nssm status TernaryUnityAI-Edge
+nssm restart TernaryUnityAI-Edge
+```
+
+### Alternative: User-Login Scheduled Task
+If you prefer a non-service user-session task instead of NSSM:
 
 ```powershell
 $Action = New-ScheduledTaskAction `
     -Execute "C:\TernaryUnityAI-Edge\.venv-edge\Scripts\python.exe" `
-    -Argument "-m ternary_ai edge --host 0.0.0.0 --port 8091" `
+    -Argument "-m ternary_ai edge --host 0.0.0.0 --port 8091 --npu-profile auto" `
     -WorkingDirectory "C:\TernaryUnityAI-Edge"
 
 $Trigger = New-ScheduledTaskTrigger -AtLogOn
@@ -75,7 +95,7 @@ Register-ScheduledTask `
     -Action $Action `
     -Trigger $Trigger `
     -Settings $Settings `
-    -Description "TernaryUnityAI v2 Lightweight ONNX Edge Worker (port 8091)"
+    -Description "TernaryUnityAI v2.1 Lightweight ONNX Edge Worker (port 8091)"
 ```
 
 ---

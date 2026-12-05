@@ -313,6 +313,15 @@ def create_app(
             }
         return {"models_dir": str(models_dir), "models": models}
 
+    @app.get("/api/v1/npu/profiles")
+    async def api_npu_profiles() -> dict[str, Any]:
+        from ternary_ai.ai.xdna2_npu import detect_xdna2_environment, list_xdna2_profiles
+
+        return {
+            "environment": detect_xdna2_environment(),
+            "profiles": list_xdna2_profiles(),
+        }
+
     # ── Reconstruction & Batch Endpoints ─────────────────────────────────────
 
     @app.post("/api/v1/reconstruct", response_model=ReconstructResponse)
@@ -326,6 +335,8 @@ def create_app(
         discontinuity_threshold: float = Form(default=0.08),
         smooth_iters: int = Form(default=2),
         isolate_foreground: bool = Form(default=False),
+        oblique_synthesis: bool = Form(default=True),
+        full_360: bool = Form(default=False),
         ternary_compress: bool = Form(default=True),
         ternary_ecc: bool = Form(default=False),
         export_formats: str = Form(default="glb,obj,ply"),
@@ -342,6 +353,8 @@ def create_app(
             discontinuity_threshold=discontinuity_threshold,
             smooth_iters=smooth_iters,
             isolate_foreground=isolate_foreground,
+            oblique_synthesis=oblique_synthesis,
+            full_360=full_360,
             ternary_compress=ternary_compress,
             ternary_ecc=ternary_ecc,
             export_formats=_parse_export_formats(export_formats),  # type: ignore[arg-type]

@@ -155,6 +155,30 @@ export const HELP_ENTRIES = {
     ],
     tip: "When your Beelink SER9 edge node is online in Auto mode, background removal runs in parallel so it adds almost zero wait time!",
   },
+  oblique_synthesis: {
+    section: "mesh",
+    tag: "3DMM Unwrap",
+    title: "3DMM Oblique Texture Synthesis",
+    summary:
+      "Prevents pixel stretching on turned-away cheeks, eyes, and oblique surfaces by equalizing 3D surface arc-length UVs and transferring illumination-matched detail across the fitted 3DMM head symmetry plane.",
+    cases: [
+      "<strong>Keep ON (Recommended):</strong> 3/4 portraits, turned subjects, and sculptures you plan to orbit ±45°–75°.",
+      "<strong>Turn OFF:</strong> Strictly front-facing flat scenes or when comparing raw camera-projected UVs.",
+    ],
+    tip: "Preserves 100% original crisp photo pixels at 0° front view while eliminating smeared oblique streaks when orbiting sideways.",
+  },
+  full_360: {
+    section: "mesh",
+    tag: "360° Solid Mesh",
+    title: "Full 360° Closed Volume Synthesis",
+    summary:
+      "Closes the open-back relief shell by synthesizing a manifold, seam-matched 360° rear volume (occiput, hair crown, rear shoulders, or object back) with coherent non-Janus back textures.",
+    cases: [
+      "<strong>Turn ON:</strong> Full 360° turntables, Quest 3 VR avatars/props you walk completely around, or 90°–180° side/rear inspection.",
+      "<strong>Keep OFF:</strong> Standard Two-Layer 2.5D parallax scenes where you orbit within ±65°.",
+    ],
+    tip: "Combines cleanly with Foreground Isolation to export standalone watertight 360° GLB/OBJ/PLY assets.",
+  },
   ternary_codec: {
     section: "ternary",
     tag: "20x Compression",

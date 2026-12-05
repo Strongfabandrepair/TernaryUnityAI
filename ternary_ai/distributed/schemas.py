@@ -35,6 +35,8 @@ class NodeMetrics(BaseModel):
     gpu_compute_capability: str | None = None
     onnx_providers: list[str] = Field(default_factory=list)
     active_onnx_provider: str | None = None
+    npu_profile: str | None = None
+    xdna2_ready: bool = False
     uptime_s: float = 0.0
     loaded_models: list[str] = Field(default_factory=list)
     collected_at: str = Field(default_factory=utc_now_iso)
@@ -74,6 +76,8 @@ class ReconstructRequest(BaseModel):
     discontinuity_threshold: float = Field(default=0.08, ge=0.005, le=0.5)
     smooth_iters: int = Field(default=2, ge=0, le=10)
     isolate_foreground: bool = False
+    oblique_synthesis: bool = True
+    full_360: bool = False
     ternary_compress: bool = True
     ternary_ecc: bool = False
     export_formats: list[Literal["glb", "obj", "ply"]] = Field(
@@ -129,6 +133,10 @@ class ReconstructResponse(BaseModel):
     culled_faces: int = 0
     camera_z: float | None = None
     fov_deg: float = 55.0
+    geometry_backend: str = "cpu"
+    full_360: bool = False
+    oblique_synthesis: bool = False
+    head_yaw_deg: float | None = None
     depth_backend: str = ""
     depth_model: str = ""
     segmentation_backend: str | None = None
