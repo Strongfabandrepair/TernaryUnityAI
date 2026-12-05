@@ -336,9 +336,11 @@ class GPUDepthEstimator:
                 elif predicted_depth.ndim == 2:
                     predicted_depth = predicted_depth.unsqueeze(0).unsqueeze(0)
 
-                # Metric depth models (e.g. Apple Depth Pro) output distance in meters (smaller = nearer),
-                # whereas Depth Anything V2 outputs inverse-depth disparity (larger = nearer).
-                is_metric_distance = (
+                # NOTE: Both Depth Anything V2 and HuggingFace DepthProForDepthEstimation
+                # emit inverse-depth disparity (larger = nearer) directly in outputs.predicted_depth
+                # (DepthPro only converts to meters inside processor.post_process_depth_estimation).
+                # Do NOT invert predicted_depth again, or foreground/background depth reverses!
+                is_depth_pro = (
                     "depthpro" in self._active_model_id.lower()
                     or "depthpro" in type(self._model).__name__.lower()
                 )
@@ -347,7 +349,7 @@ class GPUDepthEstimator:
                 pred_min = float(pred_f[finite_mask].min().item()) if bool(finite_mask.any()) else 0.0
                 pred_max = float(pred_f[finite_mask].max().item()) if bool(finite_mask.any()) else 1.0
 
-                interp_mode = "bilinear" if is_metric_distance else "bicubic"
+                interp_mode = "bilinear" if is_depth_pro else "bicubic"
                 resized = F.interpolate(
                     pred_f,
                     size=(orig_h, orig_w),
@@ -373,13 +375,14 @@ class GPUDepthEstimator:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
             raw_np = resized.detach().cpu().numpy()
-            if is_metric_distance:
-                finite = raw_np[np.isfinite(raw_np) & (raw_np > 1e-4)]
+            if is_depth_pro:
+                # Clip extreme 0.5–99.5% disparity outliers without reversing near/far polarity
+                finite = raw_np[np.isfinite(raw_np)]
                 if finite.size > 0:
-                    d_lo = max(0.05, float(np.percentile(finite, 0.5)))
-                    d_hi = max(d_lo + 0.1, float(np.percentile(finite, 99.5)))
-                    clamped_m = np.clip(np.nan_to_num(raw_np, nan=d_hi, posinf=d_hi, neginf=d_lo), d_lo, d_hi)
-                    raw_np = 1.0 / clamped_m
+                    p_lo = float(np.percentile(finite, 0.5))
+                    p_hi = float(np.percentile(finite, 99.5))
+                    if p_hi > p_lo + 1e-6:
+                        raw_np = np.clip(np.nan_to_num(raw_np, nan=p_lo, posinf=p_hi, neginf=p_lo), p_lo, p_hi)
             depth_np = normalize_depth(raw_np)
             backend = "pytorch-cuda" if is_cuda else "pytorch-cpu"
             return DepthResult(

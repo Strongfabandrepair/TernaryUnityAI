@@ -565,15 +565,23 @@ function positionPopover(anchorEl) {
 }
 
 let popoverCloseTimer = null;
+let popoverHoverOpenTimer = null;
+let popoverHoverLeaveTimer = null;
+let popoverPinned = false;
 
 function closeHelpPopover() {
+  clearTimeout(popoverHoverOpenTimer);
+  clearTimeout(popoverHoverLeaveTimer);
+  popoverPinned = false;
   const pop = $("help-popover");
   if (pop) {
-    pop.classList.remove("is-open");
+    pop.classList.remove("is-open", "is-tilting");
+    pop.style.setProperty("--rx", "0deg");
+    pop.style.setProperty("--ry", "0deg");
     clearTimeout(popoverCloseTimer);
     popoverCloseTimer = setTimeout(() => {
       if (!pop.classList.contains("is-open")) pop.hidden = true;
-    }, 240);
+    }, 280);
   }
   if (activeHelpAnchor) {
     activeHelpAnchor.classList.remove("active");
@@ -582,14 +590,23 @@ function closeHelpPopover() {
   activeHelpKey = null;
 }
 
-function openHelpPopover(key, anchorEl) {
+function openHelpPopover(key, anchorEl, { pinned = false } = {}) {
   const entry = HELP_ENTRIES[key];
   const pop = $("help-popover");
   if (!entry || !pop) return;
 
-  // Toggle closed if clicking the same ? button again
+  clearTimeout(popoverHoverLeaveTimer);
+
+  // If clicking the same ? button while already pinned open, toggle closed.
+  // If hovering then clicking the same ?, upgrade it to pinned open!
   if (activeHelpKey === key && !pop.hidden && pop.classList.contains("is-open")) {
-    closeHelpPopover();
+    if (pinned && popoverPinned) {
+      closeHelpPopover();
+      return;
+    }
+    if (pinned) {
+      popoverPinned = true;
+    }
     return;
   }
 
@@ -597,6 +614,7 @@ function openHelpPopover(key, anchorEl) {
   if (activeHelpAnchor) activeHelpAnchor.classList.remove("active");
   activeHelpKey = key;
   activeHelpAnchor = anchorEl;
+  popoverPinned = Boolean(pinned);
   anchorEl.classList.add("active");
 
   $("help-popover-badge").textContent = entry.tag;
@@ -616,7 +634,9 @@ function openHelpPopover(key, anchorEl) {
     tipEl.style.display = "none";
   }
 
-  pop.classList.remove("is-open");
+  pop.classList.remove("is-open", "is-tilting");
+  pop.style.setProperty("--rx", "0deg");
+  pop.style.setProperty("--ry", "0deg");
   pop.hidden = false;
   positionPopover(anchorEl);
   requestAnimationFrame(() => {
@@ -902,14 +922,68 @@ function wireSettingsGuide() {
     btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
   });
 
-  // Contextual ? help buttons
+  // Contextual ? help buttons — trigger custom 3D spatial rainbow popover on hover AND click
+  const scheduleHoverLeaveClose = () => {
+    if (popoverPinned) return;
+    clearTimeout(popoverHoverOpenTimer);
+    clearTimeout(popoverHoverLeaveTimer);
+    popoverHoverLeaveTimer = setTimeout(() => {
+      if (!popoverPinned) closeHelpPopover();
+    }, 240);
+  };
+
   document.querySelectorAll(".help-btn[data-help]").forEach((btn) => {
+    // Suppress plain native browser tooltip so our custom 3D spatial rainbow popover shines cleanly
+    if (btn.hasAttribute("title")) {
+      btn.dataset.origTitle = btn.getAttribute("title") || "";
+      btn.removeAttribute("title");
+    }
+    btn.addEventListener("pointerenter", () => {
+      clearTimeout(popoverHoverLeaveTimer);
+      clearTimeout(popoverHoverOpenTimer);
+      popoverHoverOpenTimer = setTimeout(() => {
+        openHelpPopover(btn.dataset.help, btn, { pinned: false });
+      }, 85);
+    });
+    btn.addEventListener("pointerleave", scheduleHoverLeaveClose);
+    btn.addEventListener("focus", () => {
+      openHelpPopover(btn.dataset.help, btn, { pinned: false });
+    });
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openHelpPopover(btn.dataset.help, btn);
+      clearTimeout(popoverHoverOpenTimer);
+      openHelpPopover(btn.dataset.help, btn, { pinned: true });
     });
   });
+
+  // Keep popover open while hovering inside it + drive live 3D spatial perspective tilt
+  const helpPop = $("help-popover");
+  if (helpPop) {
+    helpPop.addEventListener("pointerenter", () => {
+      clearTimeout(popoverHoverLeaveTimer);
+    });
+    helpPop.addEventListener(
+      "pointermove",
+      (e) => {
+        if (!helpPop.classList.contains("is-open")) return;
+        const rect = helpPop.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+        const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+        helpPop.classList.add("is-tilting");
+        helpPop.style.setProperty("--rx", `${(-ny * 5.2).toFixed(2)}deg`);
+        helpPop.style.setProperty("--ry", `${(nx * 5.2).toFixed(2)}deg`);
+      },
+      { passive: true }
+    );
+    helpPop.addEventListener("pointerleave", () => {
+      helpPop.classList.remove("is-tilting");
+      helpPop.style.setProperty("--rx", "0deg");
+      helpPop.style.setProperty("--ry", "0deg");
+      scheduleHoverLeaveClose();
+    });
+  }
 
   // Popover close & "Open full Settings Guide" link
   $("help-popover-close")?.addEventListener("click", closeHelpPopover);

@@ -469,9 +469,10 @@ def test_depth_pro_ultra_tier_registration_and_use_fast_default() -> None:
         def __init__(self) -> None:
             import torch
 
-            # Simulate DepthPro metric distance in meters (near=1.0m at center, far=10.0m at border)
-            d = torch.full((1, 16, 16), 10.0, dtype=torch.float32)
-            d[:, 4:12, 4:12] = 1.2
+            # HuggingFace DepthProForDepthEstimation emits canonical inverse-depth disparity
+            # directly in outputs.predicted_depth (larger = nearer subject, smaller = far background)
+            d = torch.full((1, 16, 16), 0.10, dtype=torch.float32)
+            d[:, 4:12, 4:12] = 0.85
             self.predicted_depth = d
             self.field_of_view = torch.tensor([48.5], dtype=torch.float32)
 

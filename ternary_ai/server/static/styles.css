@@ -3636,4 +3636,256 @@ select:focus-visible,
   color: #060911;
 }
 
+/* ============================================================================
+   v2.3.2 Custom 3D Spatial "?" Hover Popovers & Flowing Rainbow-Colored Text
+   ============================================================================ */
+
+@keyframes rainbowTextFlow {
+  0%   { background-position: 0% 50%; }
+  100% { background-position: 240% 50%; }
+}
+
+/* 3D Spatial "?" Trigger Button with Prismatic Halo on Hover */
+.help-btn {
+  transform-style: preserve-3d;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1.25, 0.36, 1),
+    background 200ms ease,
+    border-color 200ms ease,
+    box-shadow 220ms ease,
+    color 180ms ease;
+}
+
+.help-btn:hover,
+.help-btn.active {
+  transform: perspective(420px) translateY(-1.5px) rotateX(10deg) rotateY(-14deg) scale(1.18) !important;
+  background: linear-gradient(135deg, rgba(244, 114, 182, 0.28), rgba(56, 189, 248, 0.30), rgba(167, 139, 250, 0.32)) !important;
+  border-color: rgba(253, 224, 71, 0.72) !important;
+  box-shadow:
+    0 6px 18px rgba(56, 189, 248, 0.35),
+    0 0 16px rgba(244, 114, 182, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+  color: #ffffff !important;
+}
+
+/* Custom 3D Spatial Unfold & Live Perspective Tilt on #help-popover */
+.help-popover {
+  transform-style: preserve-3d;
+  will-change: transform, opacity, filter;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(244, 114, 182, 0.12), transparent 46%),
+    radial-gradient(circle at 92% 100%, rgba(56, 189, 248, 0.12), transparent 50%),
+    linear-gradient(160deg, rgba(13, 18, 34, 0.97) 0%, rgba(7, 10, 20, 0.985) 100%) !important;
+  border: 1px solid rgba(167, 139, 250, 0.52) !important;
+  box-shadow:
+    0 30px 76px rgba(2, 5, 16, 0.90),
+    0 0 28px rgba(139, 92, 246, 0.22),
+    0 0 0 1px rgba(56, 189, 248, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+  opacity: 0;
+  filter: blur(6px);
+  transform: perspective(1100px) translate3d(0, 16px, -54px) rotateX(-18deg) rotateY(14deg) scale(0.88);
+  transform-origin: 18% 12%;
+  transition:
+    opacity 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 250ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    box-shadow 260ms ease !important;
+}
+
+.help-popover.is-open {
+  opacity: 1;
+  filter: blur(0);
+  transform: perspective(1100px) translate3d(0, 0, 0) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) scale(1);
+}
+
+.help-popover.is-open.is-tilting {
+  transition:
+    opacity 200ms ease,
+    filter 200ms ease,
+    transform 70ms linear,
+    box-shadow 220ms ease !important;
+  box-shadow:
+    0 36px 86px rgba(2, 5, 16, 0.92),
+    0 0 36px rgba(56, 189, 248, 0.26),
+    0 0 22px rgba(244, 114, 182, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+
+/* Prismatic Rainbow Top Ribbon */
+.help-popover .popover-ribbon {
+  height: 3.5px;
+  background: linear-gradient(
+    90deg,
+    #ff6b9d,
+    #ffb86c,
+    #fde047,
+    #4ade80,
+    #38bdf8,
+    #a78bfa,
+    #f472b6,
+    #ff6b9d
+  ) !important;
+  background-size: 240% 100% !important;
+  animation: rainbowTextFlow 3.4s linear infinite !important;
+  box-shadow: 0 0 14px rgba(167, 139, 250, 0.65);
+}
+
+/* Z-Space Layered Elevation Inside the 3D Popover */
+.help-popover-head,
+.help-popover-summary,
+.help-popover-cases,
+.help-popover-tip,
+.help-popover-foot {
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.help-popover.is-open .help-popover-head {
+  transform: translateZ(16px);
+}
+
+.help-popover.is-open .help-popover-tip {
+  transform: translateZ(12px);
+}
+
+/* Vivid Flowing Rainbow-Colored Typography Inside "?" Tips */
+.help-popover-title-wrap h3,
+#help-popover-title {
+  font-family: var(--font-display);
+  font-size: 14.5px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.01em;
+  background: linear-gradient(
+    90deg,
+    #ff7eb3 0%,
+    #ffc371 18%,
+    #fde047 36%,
+    #4ade80 54%,
+    #38bdf8 72%,
+    #c084fc 88%,
+    #ff7eb3 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: rainbowTextFlow 5.5s linear infinite;
+  filter: drop-shadow(0 0 10px rgba(167, 139, 250, 0.25));
+}
+
+.help-popover-badge {
+  background: linear-gradient(135deg, rgba(244, 114, 182, 0.24), rgba(56, 189, 248, 0.24), rgba(74, 222, 128, 0.22)) !important;
+  border: 1px solid rgba(253, 224, 71, 0.45) !important;
+  color: #fef08a !important;
+  font-weight: 700 !important;
+}
+
+.help-popover-summary {
+  background: linear-gradient(
+    95deg,
+    #fde68a 0%,
+    #a7f3d0 26%,
+    #bae6fd 54%,
+    #ddd6fe 78%,
+    #fbcfe8 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 500;
+  line-height: 1.5 !important;
+  animation: rainbowTextFlow 8s linear infinite;
+}
+
+.help-popover-section-label {
+  background: linear-gradient(90deg, #38bdf8, #c084fc, #f472b6, #fbbf24);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.09em;
+  animation: rainbowTextFlow 6s linear infinite;
+}
+
+.help-popover-cases li {
+  color: #e2e8f0 !important;
+  transform: perspective(600px) translate3d(-10px, 6px, -16px) rotateX(-10deg);
+  opacity: 0;
+  transition:
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 340ms cubic-bezier(0.22, 1.15, 0.36, 1) !important;
+  transition-delay: calc(var(--item-i, 0) * 55ms + 70ms) !important;
+}
+
+.help-popover.is-open .help-popover-cases li {
+  opacity: 1;
+  transform: perspective(600px) translate3d(0, 0, 8px) rotateX(0deg);
+}
+
+.help-popover-cases li::before {
+  width: 6px !important;
+  height: 6px !important;
+  background: linear-gradient(135deg, #ff6b9d, #fde047, #38bdf8, #a78bfa) !important;
+  box-shadow: 0 0 10px rgba(244, 114, 182, 0.7) !important;
+}
+
+.help-popover-cases li strong {
+  background: linear-gradient(
+    90deg,
+    #ff85b3,
+    #fbbf24,
+    #4ade80,
+    #38bdf8,
+    #c084fc,
+    #ff85b3
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 700 !important;
+  animation: rainbowTextFlow 5s linear infinite;
+}
+
+.help-popover-tip {
+  background: linear-gradient(
+    135deg,
+    rgba(244, 114, 182, 0.12),
+    rgba(251, 191, 36, 0.10),
+    rgba(56, 189, 248, 0.13),
+    rgba(167, 139, 250, 0.14)
+  ) !important;
+  border: 1px solid rgba(167, 139, 250, 0.42) !important;
+  color: #f1f5f9 !important;
+}
+
+.help-popover-tip strong {
+  background: linear-gradient(90deg, #fde047, #4ade80, #38bdf8, #f472b6);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 800;
+  animation: rainbowTextFlow 4.5s linear infinite;
+}
+
+.help-popover-more {
+  background: linear-gradient(90deg, #38bdf8, #a78bfa, #f472b6, #fbbf24, #38bdf8) !important;
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 700 !important;
+  animation: rainbowTextFlow 4.8s linear infinite;
+  transition: transform 180ms cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+.help-popover-more:hover {
+  transform: translateX(3px) scale(1.03);
+  text-decoration: none !important;
+}
+
+
 
