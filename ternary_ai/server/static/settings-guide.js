@@ -1059,6 +1059,177 @@ function initProMotionAndScrollEffects() {
     if (id) syncGlidePill($(id));
     else syncAllGlides();
   });
+
+  // 6. True 3D Spatial Tilt Hover Micro-Animations
+  initSpatial3DHover();
+
+  // 7. Custom 3D Balanced-Ternary Gyro-Prism Progress Overlay Controller
+  initGenerationProgressController();
+}
+
+function initSpatial3DHover() {
+  if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    return;
+  }
+  const TILT_SELECTOR = ".node-card, .preset-chip, .sample-card, .guide-card, .tele-card, .inspect-frame, .empty-stage-art";
+
+  // Tag initial + dynamically inserted cards (like sample gallery tiles)
+  const tagTargets = () => {
+    document.querySelectorAll(TILT_SELECTOR).forEach((el) => el.classList.add("spatial-tilt"));
+  };
+  tagTargets();
+  const mo = new MutationObserver(tagTargets);
+  mo.observe(document.body, { childList: true, subtree: true });
+
+  let activeCard = null;
+  const resetCard = (card) => {
+    if (!card) return;
+    card.classList.remove("is-tilting");
+    card.style.setProperty("--rx", "0deg");
+    card.style.setProperty("--ry", "0deg");
+    card.style.setProperty("--tz", "0px");
+  };
+
+  document.addEventListener(
+    "pointermove",
+    (e) => {
+      const card = e.target.closest(TILT_SELECTOR);
+      if (activeCard && activeCard !== card) {
+        resetCard(activeCard);
+        activeCard = null;
+      }
+      if (!card) return;
+      activeCard = card;
+      card.classList.add("spatial-tilt", "is-tilting");
+      const rect = card.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2; // [-1, 1]
+      const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2; // [-1, 1]
+      const isCompact = card.matches(".preset-chip, .sample-card");
+      const maxDeg = isCompact ? 7.5 : 4.2;
+      const rx = (-ny * maxDeg).toFixed(2);
+      const ry = (nx * maxDeg).toFixed(2);
+      card.style.setProperty("--rx", `${rx}deg`);
+      card.style.setProperty("--ry", `${ry}deg`);
+      card.style.setProperty("--tz", isCompact ? "8px" : "6px");
+    },
+    { passive: true }
+  );
+
+  document.addEventListener("pointerleave", () => {
+    if (activeCard) {
+      resetCard(activeCard);
+      activeCard = null;
+    }
+  });
+}
+
+function initGenerationProgressController() {
+  const overlay = $("gen-progress-overlay");
+  const fill = $("gen-progress-fill");
+  const btnFill = $("btn-progress-fill");
+  const pctEl = $("gen-pct");
+  const elapsedEl = $("gen-elapsed");
+  const titleEl = $("gen-stage-title");
+  const nodeEl = $("gen-stage-node");
+  const stepsEl = $("gen-steps");
+
+  const STEP_ORDER = ["routing", "depth_estimation", "mesh_reconstruction", "completed"];
+  let running = false;
+  let startTs = 0;
+  let currentPct = 0;
+  let targetPct = 0;
+  let rafId = null;
+  let hideTimer = null;
+
+  const setStepState = (stageName) => {
+    if (!stepsEl) return;
+    const idx = Math.max(0, STEP_ORDER.indexOf(stageName));
+    stepsEl.querySelectorAll(".gen-step").forEach((el, i) => {
+      el.classList.toggle("done", i < idx || stageName === "completed");
+      el.classList.toggle("active", i === idx && stageName !== "completed");
+    });
+  };
+
+  const renderPct = (val) => {
+    const clamped = Math.max(0, Math.min(100, val));
+    if (fill) fill.style.width = `${clamped.toFixed(1)}%`;
+    if (btnFill) btnFill.style.width = `${clamped.toFixed(1)}%`;
+    if (pctEl) pctEl.textContent = `${Math.round(clamped)}%`;
+  };
+
+  const tick = () => {
+    if (!running) return;
+    const elapsedSec = (performance.now() - startTs) / 1000;
+    if (elapsedEl) elapsedEl.textContent = `${elapsedSec.toFixed(2)} s`;
+
+    // Smooth asymptotic creep toward next stage ceiling so the bar stays visibly alive
+    const ceiling = Math.min(94, Math.max(targetPct, 12 + 80 * (1 - Math.exp(-elapsedSec / 2.2))));
+    currentPct += (ceiling - currentPct) * 0.14;
+    renderPct(currentPct);
+    rafId = requestAnimationFrame(tick);
+  };
+
+  window.ternaryProgress = {
+    start(scenePreset = "auto", quality = "balanced") {
+      clearTimeout(hideTimer);
+      running = true;
+      startTs = performance.now();
+      currentPct = 6;
+      targetPct = 18;
+      if (nodeEl) nodeEl.textContent = quality === "fast" || quality === "balanced" ? "microdesktop • Edge DirectML" : "cyberpowerpc • RTX 5070";
+      if (titleEl) titleEl.textContent = `Routing ${scenePreset === "auto" ? "Smart AI Scene" : scenePreset} (${quality})...`;
+      setStepState("routing");
+      renderPct(6);
+      if (btnFill) btnFill.classList.add("is-active");
+      if (overlay) {
+        overlay.hidden = false;
+        requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add("is-open")));
+      }
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(tick);
+    },
+    onStage(payload) {
+      if (!running || !payload) return;
+      if (typeof payload.percent === "number") {
+        targetPct = Math.max(targetPct, payload.percent);
+      }
+      if (payload.label && titleEl) titleEl.textContent = payload.label;
+      if (payload.node_id && nodeEl) {
+        nodeEl.textContent =
+          payload.node_id === "microdesktop"
+            ? "microdesktop • Edge DirectML"
+            : "cyberpowerpc • RTX 5070";
+      }
+      if (payload.stage) setStepState(payload.stage);
+    },
+    finish() {
+      if (!running) return;
+      running = false;
+      cancelAnimationFrame(rafId);
+      currentPct = 100;
+      targetPct = 100;
+      renderPct(100);
+      setStepState("completed");
+      if (titleEl) titleEl.textContent = "3D PBR Mesh Ready!";
+      hideTimer = setTimeout(() => {
+        if (overlay) overlay.classList.remove("is-open");
+        if (btnFill) btnFill.classList.remove("is-active");
+        setTimeout(() => {
+          if (overlay && !overlay.classList.contains("is-open")) overlay.hidden = true;
+        }, 280);
+      }, 220);
+    },
+    stop() {
+      running = false;
+      cancelAnimationFrame(rafId);
+      if (overlay) overlay.classList.remove("is-open");
+      if (btnFill) btnFill.classList.remove("is-active");
+      hideTimer = setTimeout(() => {
+        if (overlay && !overlay.classList.contains("is-open")) overlay.hidden = true;
+      }, 260);
+    },
+  };
 }
 
 wireSettingsGuide();

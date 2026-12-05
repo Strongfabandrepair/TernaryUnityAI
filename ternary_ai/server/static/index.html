@@ -520,6 +520,7 @@
         </div>
 
         <button id="btn-reconstruct" class="btn btn-primary btn-full" type="button">
+          <span id="btn-progress-fill" class="btn-progress-fill" aria-hidden="true"></span>
           <span id="btn-reconstruct-spinner" class="spinner" style="display:none;"></span>
           <svg class="ui-svg btn-primary-prism" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <polygon points="10,2.2 17,6.2 17,13.8 10,17.8 3,13.8 3,6.2" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
@@ -676,6 +677,47 @@
                 <h3>Interactive PBR 3D Turntable</h3>
                 <p>Drop a 2D photograph, optionally snip specific items to isolate, or pick a built-in sample scene to sculpt a live 3D mesh.</p>
                 <p class="empty-controls-hint">Left-drag Orbit &bull; Right-drag Pan &bull; Scroll Zoom</p>
+              </div>
+            </div>
+
+            <!-- Custom 3D Balanced-Ternary Gyro-Prism Generation Loader & Live Progress Bar -->
+            <div id="gen-progress-overlay" class="gen-progress-overlay" role="status" aria-live="polite" hidden>
+              <div class="gen-progress-card">
+                <div class="gyro-stage" aria-hidden="true">
+                  <div class="gyro-glow"></div>
+                  <div class="gyro-ring gyro-ring-cyan"><span class="gyro-orb"></span></div>
+                  <div class="gyro-ring gyro-ring-violet"><span class="gyro-orb"></span></div>
+                  <div class="gyro-ring gyro-ring-emerald"><span class="gyro-orb"></span></div>
+                  <div class="gyro-cube">
+                    <span class="cube-face face-f"></span>
+                    <span class="cube-face face-b"></span>
+                    <span class="cube-face face-l"></span>
+                    <span class="cube-face face-r"></span>
+                    <span class="cube-face face-t"></span>
+                    <span class="cube-face face-bo"></span>
+                  </div>
+                  <div class="gyro-core">T3</div>
+                </div>
+
+                <div class="gen-meta-row">
+                  <span class="gen-node-pill" id="gen-stage-node">Smart AI Router</span>
+                  <span class="gen-timer-group">
+                    <span id="gen-elapsed">0.00 s</span>
+                    <span class="gen-pct" id="gen-pct">0%</span>
+                  </span>
+                </div>
+                <div class="gen-stage-title" id="gen-stage-title">Initializing 3D Spatial Pipeline...</div>
+
+                <div class="gen-bar-track">
+                  <div class="gen-bar-fill" id="gen-progress-fill" style="width:0%"></div>
+                </div>
+
+                <div class="gen-steps" id="gen-steps">
+                  <span class="gen-step active" data-step="routing"><i>1</i>Route</span>
+                  <span class="gen-step" data-step="depth_estimation"><i>2</i>AI Depth</span>
+                  <span class="gen-step" data-step="mesh_reconstruction"><i>3</i>3D Mesh</span>
+                  <span class="gen-step" data-step="completed"><i>4</i>Viewport</span>
+                </div>
               </div>
             </div>
           </div>

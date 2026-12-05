@@ -3254,3 +3254,386 @@ select:focus-visible,
   color: #e9d5ff;
 }
 
+/* ============================================================================
+   v2.3.1 3D Spatial Hover Micro-Animations & Custom 3D Ternary Gyro-Prism Loader
+   ============================================================================ */
+
+/* True 3D Spatial Perspective Tilt & Z-Layer Parallax on Hover */
+.spatial-tilt {
+  transform-style: preserve-3d;
+  will-change: transform;
+  transform: perspective(920px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(var(--tz, 0px));
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.spatial-tilt.is-tilting {
+  transition:
+    transform 65ms linear,
+    border-color 200ms ease,
+    box-shadow 200ms ease !important;
+  box-shadow:
+    0 22px 46px rgba(2, 6, 18, 0.65),
+    0 0 0 1px rgba(56, 189, 248, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.spatial-tilt .hw-emblem,
+.spatial-tilt .preset-svg,
+.spatial-tilt .node-badges,
+.spatial-tilt .guide-tag,
+.spatial-tilt .sample-card-title {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease;
+}
+
+.spatial-tilt:hover .hw-emblem,
+.spatial-tilt:hover .preset-svg {
+  transform: translateZ(16px) scale(1.07);
+  filter: drop-shadow(0 6px 14px rgba(56, 189, 248, 0.38));
+}
+
+.spatial-tilt:hover .node-badges,
+.spatial-tilt:hover .guide-tag,
+.spatial-tilt:hover .sample-card-title {
+  transform: translateZ(12px);
+}
+
+/* 3D Spatial Lift on Interactive Buttons & Tabs */
+.btn-secondary,
+.btn-accent,
+.tab-btn,
+.vp-btn,
+.snip-tool-btn,
+.snip-mode-btn {
+  transform-style: preserve-3d;
+}
+
+.tab-btn:hover:not(.active),
+.vp-btn:hover {
+  transform: perspective(600px) translateY(-1.5px) rotateX(4deg);
+  box-shadow: 0 8px 20px rgba(2, 6, 18, 0.42), 0 0 0 1px rgba(56, 189, 248, 0.22);
+}
+
+/* Slim Synchronized Progress Fill Inside Primary Generate Button */
+.btn-progress-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #c084fc, #34d399);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.9);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.btn-progress-fill.is-active {
+  opacity: 1;
+}
+
+/* Custom 3D Balanced-Ternary Gyro-Prism Generation Overlay */
+.gen-progress-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse 68% 60% at 50% 45%, rgba(56, 189, 248, 0.10), rgba(6, 9, 18, 0.88) 72%);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  opacity: 0;
+  transform: scale(0.98);
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gen-progress-overlay.is-open {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.gen-progress-card {
+  width: min(440px, 92%);
+  padding: 24px 26px 22px;
+  border-radius: 18px;
+  background: linear-gradient(165deg, rgba(16, 23, 40, 0.94) 0%, rgba(9, 13, 24, 0.97) 100%);
+  border: 1px solid rgba(99, 102, 241, 0.42);
+  box-shadow:
+    0 28px 72px rgba(2, 5, 16, 0.85),
+    0 0 0 1px rgba(56, 189, 248, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+/* True CSS 3D Gyroscope + 6-Face Wireframe Ternary Cube */
+.gyro-stage {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  display: grid;
+  place-items: center;
+  perspective: 720px;
+  transform-style: preserve-3d;
+  margin-bottom: 4px;
+}
+
+.gyro-glow {
+  position: absolute;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.42), rgba(139, 92, 246, 0.24) 55%, transparent 72%);
+  filter: blur(12px);
+  animation: gyroPulse 2.2s ease-in-out infinite;
+}
+
+.gyro-ring {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  transform-style: preserve-3d;
+  border: 1.8px solid transparent;
+}
+
+.gyro-ring-cyan {
+  border-color: rgba(56, 189, 248, 0.72);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.28), inset 0 0 12px rgba(56, 189, 248, 0.18);
+  animation: gyroSpinA 3.1s linear infinite;
+}
+
+.gyro-ring-violet {
+  inset: 14px;
+  border-color: rgba(139, 92, 246, 0.78);
+  box-shadow: 0 0 16px rgba(139, 92, 246, 0.30);
+  animation: gyroSpinB 2.5s linear infinite;
+}
+
+.gyro-ring-emerald {
+  inset: 22px;
+  border-color: rgba(52, 211, 153, 0.72);
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+  animation: gyroSpinC 2.1s linear infinite;
+}
+
+.gyro-orb {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 12px 2px currentColor;
+}
+
+.gyro-ring-cyan .gyro-orb { color: #38bdf8; }
+.gyro-ring-violet .gyro-orb { color: #a855f7; }
+.gyro-ring-emerald .gyro-orb { color: #34d399; }
+
+/* 6-Face Translucent 3D Cube */
+.gyro-cube {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  transform-style: preserve-3d;
+  animation: cubeTumble 4.2s linear infinite;
+}
+
+.cube-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  border: 1.4px solid rgba(125, 211, 252, 0.78);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(139, 92, 246, 0.16));
+  box-shadow: inset 0 0 10px rgba(56, 189, 248, 0.22);
+}
+
+.face-f  { transform: translateZ(20px); }
+.face-b  { transform: rotateY(180deg) translateZ(20px); }
+.face-l  { transform: rotateY(-90deg) translateZ(20px); border-color: rgba(167, 139, 250, 0.78); }
+.face-r  { transform: rotateY(90deg) translateZ(20px); border-color: rgba(52, 211, 153, 0.78); }
+.face-t  { transform: rotateX(90deg) translateZ(20px); }
+.face-bo { transform: rotateX(-90deg) translateZ(20px); }
+
+.gyro-core {
+  position: absolute;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+  text-shadow: 0 0 12px rgba(56, 189, 248, 0.95);
+  pointer-events: none;
+}
+
+@keyframes gyroSpinA {
+  from { transform: rotateX(68deg) rotateY(14deg) rotateZ(0deg); }
+  to   { transform: rotateX(68deg) rotateY(14deg) rotateZ(360deg); }
+}
+
+@keyframes gyroSpinB {
+  from { transform: rotateY(68deg) rotateX(26deg) rotateZ(0deg); }
+  to   { transform: rotateY(68deg) rotateX(26deg) rotateZ(-360deg); }
+}
+
+@keyframes gyroSpinC {
+  from { transform: rotateX(-58deg) rotateY(-40deg) rotateZ(0deg); }
+  to   { transform: rotateX(-58deg) rotateY(-40deg) rotateZ(360deg); }
+}
+
+@keyframes cubeTumble {
+  0%   { transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg); }
+  50%  { transform: rotateX(180deg) rotateY(220deg) rotateZ(90deg); }
+  100% { transform: rotateX(360deg) rotateY(440deg) rotateZ(180deg); }
+}
+
+@keyframes gyroPulse {
+  0%, 100% { opacity: 0.65; transform: scale(0.92); }
+  50%      { opacity: 1; transform: scale(1.12); }
+}
+
+.gen-meta-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gen-node-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(16, 185, 129, 0.18));
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+}
+
+.gen-timer-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.gen-pct {
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.gen-stage-title {
+  width: 100%;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: #f8fafc;
+  text-align: left;
+  letter-spacing: -0.01em;
+}
+
+.gen-bar-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.gen-bar-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9 0%, #6366f1 48%, #a855f7 78%, #34d399 100%);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.72);
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+
+.gen-bar-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  transform: translateX(-100%);
+  animation: barShimmer 1.35s ease-in-out infinite;
+}
+
+@keyframes barShimmer {
+  to { transform: translateX(180%); }
+}
+
+.gen-steps {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.gen-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  transition: all 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gen-step i {
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.gen-step.active {
+  color: #e0f2fe;
+  border-color: rgba(56, 189, 248, 0.58);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(99, 102, 241, 0.2));
+  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.22);
+}
+
+.gen-step.active i {
+  background: #38bdf8;
+  color: #060911;
+}
+
+.gen-step.done {
+  color: #a7f3d0;
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.gen-step.done i {
+  background: #10b981;
+  color: #060911;
+}
+
+

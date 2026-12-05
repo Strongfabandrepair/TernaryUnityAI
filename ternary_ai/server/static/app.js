@@ -409,8 +409,13 @@ function connectTelemetryWS() {
       const msg = JSON.parse(ev.data);
       if (msg.event === "cluster_snapshot" && msg.cluster) {
         renderClusterSnapshot(msg.cluster);
+      } else if (msg.event === "job_stage" && msg.payload) {
+        window.ternaryProgress?.onStage(msg.payload);
       } else if (msg.event === "job_completed" && msg.payload) {
+        window.ternaryProgress?.finish();
         refreshJobsList();
+      } else if (msg.event === "job_failed") {
+        window.ternaryProgress?.stop();
       }
     } catch {
       // ignore malformed frames
@@ -497,6 +502,8 @@ function gatherParams() {
     snip_smart_snap: state.snipSmartSnap !== false,
     ternary_compress: $("toggle-ternary").checked,
     ternary_ecc: $("toggle-ecc").checked,
+    // Interactive Studio renders GLB eagerly (~400ms) and generates OBJ/PLY on-demand when clicked
+    export_formats: ["glb"],
   };
 }
 
@@ -504,6 +511,11 @@ function setBusy(busy, label = "Generate 3D PBR Mesh") {
   $("btn-reconstruct").disabled = busy;
   $("btn-reconstruct-spinner").style.display = busy ? "inline-block" : "none";
   $("btn-reconstruct-label").textContent = busy ? "Reconstructing 3D Scene..." : label;
+  if (busy) {
+    window.ternaryProgress?.start(state.scenePreset, state.quality);
+  } else {
+    window.ternaryProgress?.stop();
+  }
 }
 
 function showStatus(msg, isError = false) {
@@ -570,6 +582,8 @@ async function runUploadReconstruction() {
         if (Array.isArray(v) && v.length > 0) {
           form.append("snip_regions", JSON.stringify(v));
         }
+      } else if (k === "export_formats" && Array.isArray(v)) {
+        form.append("export_formats", v.join(","));
       } else {
         form.append(k, String(v));
       }

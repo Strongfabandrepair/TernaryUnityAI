@@ -482,6 +482,17 @@ def create_app(
                 matches = sorted(job_dir.glob(f"*.{ext}"))
                 if matches:
                     target = matches[0]
+                elif ext in ("obj", "ply"):
+                    # On-demand conversion from cached GLB when interactive render skipped eager OBJ/PLY
+                    glbs = sorted(job_dir.glob("*.glb"))
+                    if glbs:
+                        import trimesh
+
+                        lazy_path = job_dir / f"{job_id}.{ext}"
+                        loaded = trimesh.load(str(glbs[0]), force="mesh")
+                        loaded.export(str(lazy_path), file_type=ext)
+                        if lazy_path.is_file():
+                            target = lazy_path
 
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"File '{filename}' not found")

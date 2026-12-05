@@ -95,7 +95,7 @@ class MoGe2Estimator:
         self,
         image: Any,
         *,
-        resolution_level: int = 9,
+        resolution_level: int = 6,
     ) -> MoGe2Result:
         """Predict normalized inverse-depth disparity, normals, and FOV via MoGe-2."""
         import torch

@@ -76,16 +76,25 @@ def detect_scene_type(
     r, g, b = small[:, :, 0], small[:, :, 1], small[:, :, 2]
 
     # 1. Portrait / face-skin presence in upper-middle crop (matches human headshots & 3/4 portraits)
+    # Use a fast (~4 ms) OpenCV Haar frontal-face check when available, combined with skin locus
+    # (excluding high-saturation sunset/terrain orange bands so landscapes route cleanly to MoGe-2).
     y0, y1 = int(sh * 0.06), max(int(sh * 0.62), 1)
     x0, x1 = int(sw * 0.18), max(int(sw * 0.82), 1)
     rc, gc, bc = r[y0:y1, x0:x1], g[y0:y1, x0:x1], b[y0:y1, x0:x1]
-    # Standard YCbCr skin locus (broad across skin tones)
     cb = -0.168736 * rc - 0.331264 * gc + 0.5 * bc + 0.5
     cr = 0.5 * rc - 0.418688 * gc - 0.081312 * bc + 0.5
-    skin_mask = (cb >= 0.30) & (cb <= 0.50) & (cr >= 0.52) & (cr <= 0.69) & (rc > 0.18)
+    sat = np.maximum(np.maximum(rc, gc), bc) - np.minimum(np.minimum(rc, gc), bc)
+    skin_mask = (
+        (cb >= 0.31)
+        & (cb <= 0.49)
+        & (cr >= 0.52)
+        & (cr <= 0.67)
+        & (rc > 0.22)
+        & (sat < 0.48)
+    )
     skin_ratio = float(skin_mask.mean()) if skin_mask.size else 0.0
 
-    # 2. Landscape / architecture cues: wide aspect OR bright sky/ceiling top band + strong structure
+    # 2. Landscape / architecture cues: wide aspect OR bright sky/horizon top band
     top_band = small[: max(1, sh // 4), :, :]
     top_luma = float((0.299 * top_band[:, :, 0] + 0.587 * top_band[:, :, 1] + 0.114 * top_band[:, :, 2]).mean())
     bot_band = small[int(sh * 0.65) :, :, :]
@@ -93,6 +102,28 @@ def detect_scene_type(
     sky_blue_ratio = float(
         ((top_band[:, :, 2] > top_band[:, :, 0] + 0.04) & (top_band[:, :, 2] > 0.42)).mean()
     )
+    sunset_sky_ratio = float(
+        ((top_band[:, :, 0] > top_band[:, :, 2] + 0.12) & (top_luma > bot_luma + 0.08)).mean()
+    )
+    # Real sunsets span the top-left & top-right corners (a portrait forehead stays centered)
+    corner_w = max(1, sw // 5)
+    top_corners = np.concatenate([top_band[:, :corner_w, :], top_band[:, -corner_w:, :]], axis=1)
+    sunset_corners = float((top_corners[:, :, 0] > top_corners[:, :, 2] + 0.12).mean())
+    if sunset_corners < 0.35:
+        sunset_sky_ratio = 0.0
+
+    face_detected = False
+    try:
+        import cv2
+
+        cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+        clf = cv2.CascadeClassifier(cascade_path)
+        if not clf.empty():
+            gray = cv2.cvtColor((small * 255.0).astype(np.uint8), cv2.COLOR_RGB2GRAY)
+            faces = clf.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(18, 18))
+            face_detected = len(faces) > 0
+    except Exception:
+        face_detected = False
 
     # Border uniformity check (studio product shot on clean backdrop)
     border = np.concatenate(
@@ -101,10 +132,10 @@ def detect_scene_type(
     border_std = float(border.std())
     aspect = w / max(float(h), 1.0)
 
-    if skin_ratio >= 0.10:
+    if face_detected or (aspect <= 1.05 and skin_ratio >= 0.12 and sunset_sky_ratio < 0.25 and sky_blue_ratio < 0.25):
         return (
             "portrait",
-            f"Human portrait/subject detected (skin ratio {skin_ratio:.0%}) — prioritizing sharp hair/face boundaries",
+            f"Human portrait/subject detected ({'face' if face_detected else f'skin {skin_ratio:.0%}'}) — prioritizing sharp hair/face boundaries",
         )
 
     if isolate_foreground and border_std < 0.11 and full_360:
@@ -113,8 +144,8 @@ def detect_scene_type(
             "Clean isolated object framing detected — routed to generative 360° mesh",
         )
 
-    if (aspect >= 1.25 and skin_ratio < 0.05) or (
-        sky_blue_ratio >= 0.22 and top_luma > bot_luma + 0.06 and skin_ratio < 0.06
+    if (aspect >= 1.25 and not face_detected) or (
+        (sky_blue_ratio >= 0.22 or sunset_sky_ratio >= 0.25) and top_luma > bot_luma + 0.06
     ):
         return (
             "landscape",

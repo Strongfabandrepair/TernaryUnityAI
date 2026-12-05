@@ -169,6 +169,22 @@ def create_edge_app(
     )
     app.state.edge_state = state
 
+    @app.on_event("startup")
+    async def _prewarm_edge_models() -> None:
+        # Pre-warm Base ONNX in the background only when running as a live edge service
+        # (never inside pytest TestClient!).
+        if depth_estimator is not None or os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        async def _warm() -> None:
+            try:
+                async with state._depth_lock:
+                    est = await asyncio.to_thread(state._get_or_init_depth_estimator, "balanced")
+                    dummy = np.zeros((64, 64, 3), dtype=np.uint8)
+                    await asyncio.to_thread(est.estimate, dummy)
+            except Exception:
+                pass
+        asyncio.create_task(_warm())
+
     def verify_api_key(
         x_ternary_key: str | None = Header(default=None, alias="X-Ternary-Key"),
     ) -> None:

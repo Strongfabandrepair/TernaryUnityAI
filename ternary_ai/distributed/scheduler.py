@@ -581,6 +581,20 @@ class DistributedScheduler:
             selected_engine = decision.engine
             routing_reason = decision.reason
 
+            await self._emit(
+                JobEvent(
+                    event="job_stage",
+                    job_id=jid,
+                    payload={
+                        "stage": "routing",
+                        "percent": 15,
+                        "label": f"Selected {decision.model_label}",
+                        "node_id": decision.primary_node,
+                        "detected_scene": detected_scene,
+                    },
+                )
+            )
+
             policy = req.routing_policy
 
             # True Generative Full-360° Object Path (Hunyuan3D-2mini Turbo on RTX 5070
@@ -787,9 +801,10 @@ class DistributedScheduler:
                 # RTX 5070 for user multitasking!) with automatic zero-error circuit-breaker failover.
                 if edge_ready:
                     try:
+                        # Only invoke edge BiRefNet (~2.2s on iGPU) when foreground cutout / 360° / snips
+                        # is actually requested; otherwise keep Balanced offload blazing fast (~68ms Base ONNX!).
                         want_edge_seg = bool(
                             req.isolate_foreground
-                            or req.quality == "balanced"
                             or req.full_360
                             or (req.snip_regions and req.snip_smart_snap)
                         )
@@ -919,9 +934,19 @@ class DistributedScheduler:
 
             else:
                 # policy == "auto" and quality in ("high", "ultra")
-                # Run flagship GPU depth (Depth-Anything-V2-Large or Apple Depth Pro) on
-                # cyberpowerpc IN PARALLEL with BiRefNet ONNX matting on microdesktop!
-                if edge_ready:
+                # Run parallel microdesktop BiRefNet matting ONLY when cutout / 360° / snips
+                # (or injected mock test) requires it — never stall a 110ms MoGe-2 / 40ms DA-V2-Large
+                # scene waiting 2.2s for an unused edge matte!
+                want_parallel_edge_seg = bool(
+                    edge_ready
+                    and (
+                        req.isolate_foreground
+                        or req.full_360
+                        or bool(req.snip_regions)
+                        or self._gpu_depth_injected
+                    )
+                )
+                if want_parallel_edge_seg:
                     execution_mode = "distributed_parallel"
 
                     async def _edge_assist() -> tuple[np.ndarray, float, str] | None:
@@ -1030,7 +1055,12 @@ class DistributedScheduler:
                 JobEvent(
                     event="job_stage",
                     job_id=jid,
-                    payload={"stage": "depth_estimation", "nodes_used": nodes_used},
+                    payload={
+                        "stage": "depth_estimation",
+                        "percent": 54,
+                        "label": f"Depth ready ({d_model})",
+                        "nodes_used": nodes_used,
+                    },
                 )
             )
 
@@ -1069,7 +1099,7 @@ class DistributedScheduler:
             fg_subject_mask: np.ndarray | None = edge_neural_matte
             has_snips = bool(req.snip_regions)
             if alpha_mask is None and fg_subject_mask is None and (
-                req.quality in ("balanced", "high", "ultra")
+                (req.quality in ("balanced", "high", "ultra") and detected_scene != "landscape")
                 or req.full_360
                 or (has_snips and req.snip_smart_snap)
             ):
@@ -1141,6 +1171,18 @@ class DistributedScheduler:
             if abs(float(req.fov_deg) - 55.0) < 0.01 and self._last_estimated_fov_deg is not None:
                 effective_fov = float(self._last_estimated_fov_deg)
 
+            await self._emit(
+                JobEvent(
+                    event="job_stage",
+                    job_id=jid,
+                    payload={
+                        "stage": "mesh_reconstruction",
+                        "percent": 78,
+                        "label": f"Building {effective_grid}² PBR 3D Mesh",
+                        "node_id": primary_id,
+                    },
+                )
+            )
             await self.registry.set_node_activity(primary_id, f"3D Mesh ({effective_grid})")
             try:
                 mesh_result = await asyncio.to_thread(
@@ -1199,6 +1241,11 @@ class DistributedScheduler:
                 key: f"/api/v1/jobs/{jid}/files/{fname}"
                 for key, fname in files.items()
             }
+            # Expose on-demand OBJ/PLY download endpoints whenever GLB exists so interactive
+            # Studio renders stay GLB-fast (~400ms) while still offering instant OBJ/PLY export!
+            if "glb" in urls:
+                urls.setdefault("obj", f"/api/v1/jobs/{jid}/files/{jid}.obj")
+                urls.setdefault("ply", f"/api/v1/jobs/{jid}/files/{jid}.ply")
 
             total_ms = (time.perf_counter() - t_start) * 1000.0
             completed = ReconstructResponse(
