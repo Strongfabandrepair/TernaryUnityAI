@@ -446,3 +446,87 @@ def test_full_360_backface_culls_background_sheet(tmp_path: Path) -> None:
         "Background material must be single-sided (doubleSided=False) in full_360 mode!"
     )
 
+
+def test_depth_pro_ultra_tier_registration_and_use_fast_default() -> None:
+    """Verify Apple Depth Pro is wired to 'ultra' tier and AutoImageProcessor uses use_fast=True."""
+    from ternary_ai.ai.models import MODEL_REGISTRY, QUALITY_TO_HF_MODEL
+    from ternary_ai.ai.depth_gpu import GPUDepthEstimator
+
+    assert "depth-pro-hf" in MODEL_REGISTRY
+    assert MODEL_REGISTRY["depth-pro-hf"].repo_id == "apple/DepthPro-hf"
+    assert QUALITY_TO_HF_MODEL["ultra"] == "depth-pro-hf"
+
+    # Verify GPUDepthEstimator passes use_fast=True to AutoImageProcessor.from_pretrained
+    captured_kwargs: dict[str, object] = {}
+
+    class _FakeProc:
+        def __call__(self, images, return_tensors="pt"):
+            import torch
+
+            return {"pixel_values": torch.zeros((1, 3, 16, 16), dtype=torch.float32)}
+
+    class _FakeOut:
+        def __init__(self) -> None:
+            import torch
+
+            # Simulate DepthPro metric distance in meters (near=1.0m at center, far=10.0m at border)
+            d = torch.full((1, 16, 16), 10.0, dtype=torch.float32)
+            d[:, 4:12, 4:12] = 1.2
+            self.predicted_depth = d
+            self.field_of_view = torch.tensor([48.5], dtype=torch.float32)
+
+    class _FakeDepthProModel:
+        def eval(self):
+            return self
+
+        def to(self, *args, **kwargs):
+            return self
+
+        def __call__(self, **kwargs):
+            return _FakeOut()
+
+    def _fake_proc_load(src, **kwargs):
+        captured_kwargs.update(kwargs)
+        return _FakeProc()
+
+    with (
+        patch("transformers.AutoImageProcessor.from_pretrained", side_effect=_fake_proc_load),
+        patch("transformers.AutoModelForDepthEstimation.from_pretrained", return_value=_FakeDepthProModel()),
+    ):
+        est = GPUDepthEstimator(device="cpu", local_files_only=True)
+        rgb = np.zeros((32, 32, 3), dtype=np.uint8)
+        res = est.estimate(rgb, quality="ultra")
+
+    assert captured_kwargs.get("use_fast") is True
+    assert res.model_id == "apple/DepthPro-hf"
+    assert res.fov_deg == 48.5
+    # Metric 1.2m center MUST invert to higher disparity (~1.0) than 10.0m border (~0.0)!
+    assert float(res.depth[16, 16]) > float(res.depth[1, 1]) + 0.5
+
+
+def test_registry_live_active_task_telemetry() -> None:
+    """Verify NodeRegistry tracks live active_task and fires immediate state callbacks."""
+    import asyncio
+    from ternary_ai.distributed.registry import NodeRegistry
+
+    events: list[tuple[str, str | None]] = []
+
+    async def _cb(node_status) -> None:
+        events.append((node_status.node_id, node_status.active_task))
+
+    async def _run() -> None:
+        reg = NodeRegistry(on_state_change=_cb)
+        await reg.set_node_activity("microdesktop", "BiRefNet Matting (Edge)")
+        n = reg.get_node("microdesktop")
+        assert n is not None and n.active_task == "BiRefNet Matting (Edge)"
+        reg.record_job_completion("microdesktop", 142.5)
+        await reg.set_node_activity("microdesktop", None)
+        n2 = reg.get_node("microdesktop")
+        assert n2 is not None and n2.active_task is None
+        assert n2.jobs_completed == 1
+        assert n2.avg_inference_ms == 142.5
+
+    asyncio.run(_run())
+    assert events == [("microdesktop", "BiRefNet Matting (Edge)"), ("microdesktop", None)]
+
+

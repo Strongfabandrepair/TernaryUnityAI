@@ -255,20 +255,27 @@ class DistributedScheduler:
     async def _run_local_gpu_depth(
         self, rgb: np.ndarray, quality: str
     ) -> tuple[np.ndarray, float, str, str]:
-        async with self._gpu_lock:
-            t0 = time.perf_counter()
-            estimator = await asyncio.to_thread(self._get_gpu_estimator)
-            try:
-                result = await asyncio.to_thread(
-                    estimator.estimate, rgb, quality=quality
-                )
-            except TypeError:
-                result = await asyncio.to_thread(estimator.estimate, rgb)
-            elapsed = (time.perf_counter() - t0) * 1000.0
-        depth, ms, backend, model_id = _normalize_depth_output(
-            result, "pytorch-cuda", f"depth-v2-{quality}-hf"
-        )
-        return depth, (ms if ms > 0 else elapsed), backend, model_id
+        primary_id = self.registry.primary_node_id
+        task_label = "Depth Pro (CUDA)" if quality == "ultra" else f"GPU Depth ({quality})"
+        await self.registry.set_node_activity(primary_id, task_label)
+        try:
+            async with self._gpu_lock:
+                t0 = time.perf_counter()
+                estimator = await asyncio.to_thread(self._get_gpu_estimator)
+                try:
+                    result = await asyncio.to_thread(
+                        estimator.estimate, rgb, quality=quality
+                    )
+                except TypeError:
+                    result = await asyncio.to_thread(estimator.estimate, rgb)
+                elapsed = (time.perf_counter() - t0) * 1000.0
+            self._last_estimated_fov_deg = getattr(result, "fov_deg", None)
+            depth, ms, backend, model_id = _normalize_depth_output(
+                result, "pytorch-cuda", f"depth-v2-{quality}-hf"
+            )
+            return depth, (ms if ms > 0 else elapsed), backend, model_id
+        finally:
+            await self.registry.set_node_activity(primary_id, None)
 
     async def _run_local_cpu_depth(
         self, rgb: np.ndarray
@@ -315,6 +322,8 @@ class DistributedScheduler:
             raise RuntimeError("No active edge endpoint available")
 
         client = self._ensure_client()
+        edge_id = self.registry.edge_node_id
+        await self.registry.set_node_activity(edge_id, "ONNX Depth (Edge)")
         t0 = time.perf_counter()
         try:
             resp = await client.post(
@@ -330,12 +339,13 @@ class DistributedScheduler:
             edge_res = EdgeInferenceResponse.model_validate(resp.json())
             rtt_ms = (time.perf_counter() - t0) * 1000.0
             await self.registry.record_remote_success(
-                self.registry.edge_node_id, endpoint=endpoint, rtt_ms=rtt_ms
+                edge_id, endpoint=endpoint, rtt_ms=rtt_ms
             )
         except Exception as exc:
             await self.registry.record_remote_failure(
-                self.registry.edge_node_id, f"edge depth failed: {exc}"
+                edge_id, f"edge depth failed: {exc}"
             )
+            await self.registry.set_node_activity(edge_id, None)
             raise
 
         codec_stats: TernaryCodecStats | None = None
@@ -364,9 +374,8 @@ class DistributedScheduler:
                 .astype(np.float32)
             )
 
-        self.registry.record_job_completion(
-            self.registry.edge_node_id, edge_res.inference_ms
-        )
+        self.registry.record_job_completion(edge_id, edge_res.inference_ms)
+        await self.registry.set_node_activity(edge_id, None)
         return (
             depth,
             edge_res.inference_ms,
@@ -383,6 +392,8 @@ class DistributedScheduler:
             raise RuntimeError("No active edge endpoint available")
 
         client = self._ensure_client()
+        edge_id = self.registry.edge_node_id
+        await self.registry.set_node_activity(edge_id, "BiRefNet Matting (Edge)")
         t0 = time.perf_counter()
         try:
             resp = await client.post(
@@ -394,12 +405,13 @@ class DistributedScheduler:
             edge_res = EdgeInferenceResponse.model_validate(resp.json())
             rtt_ms = (time.perf_counter() - t0) * 1000.0
             await self.registry.record_remote_success(
-                self.registry.edge_node_id, endpoint=endpoint, rtt_ms=rtt_ms
+                edge_id, endpoint=endpoint, rtt_ms=rtt_ms
             )
         except Exception as exc:
             await self.registry.record_remote_failure(
-                self.registry.edge_node_id, f"edge segment failed: {exc}"
+                edge_id, f"edge segment failed: {exc}"
             )
+            await self.registry.set_node_activity(edge_id, None)
             raise
 
         raw_bytes = base64.b64decode(edge_res.payload_b64)
@@ -409,9 +421,8 @@ class DistributedScheduler:
             .astype(np.float32)
             / 255.0
         )
-        self.registry.record_job_completion(
-            self.registry.edge_node_id, edge_res.inference_ms
-        )
+        self.registry.record_job_completion(edge_id, edge_res.inference_ms)
+        await self.registry.set_node_activity(edge_id, None)
         return alpha, edge_res.inference_ms, f"edge:{edge_res.provider}"
 
     async def reconstruct(
@@ -457,8 +468,10 @@ class DistributedScheduler:
         failover_reason: str | None = None
         codec_stats: TernaryCodecStats | None = None
         alpha_mask: np.ndarray | None = None
+        edge_neural_matte: np.ndarray | None = None
         seg_backend: str | None = None
         execution_mode = "local_gpu"
+        self._last_estimated_fov_deg = None
 
         try:
             rgb = await asyncio.to_thread(decode_image_bytes, image_bytes)
@@ -524,11 +537,18 @@ class DistributedScheduler:
                         )
                     )
 
-            elif policy == "prefer_edge" or (policy == "auto" and req.quality == "fast"):
-                # Offload depth (and optional segmentation) to microdesktop; fail over cleanly
+            elif policy == "prefer_edge" or (policy == "auto" and req.quality in ("fast", "balanced")):
+                # Prioritize microdesktop offload for Fast & Balanced tiers (frees cyberpowerpc
+                # RTX 5070 for user multitasking!) with automatic zero-error circuit-breaker failover.
                 if edge_ready:
                     try:
-                        if req.isolate_foreground:
+                        want_edge_seg = bool(
+                            req.isolate_foreground
+                            or req.quality == "balanced"
+                            or req.full_360
+                            or (req.snip_regions and req.snip_smart_snap)
+                        )
+                        if want_edge_seg:
                             (depth_out, seg_out) = await asyncio.gather(
                                 self._run_edge_depth(
                                     image_bytes,
@@ -538,15 +558,37 @@ class DistributedScheduler:
                                 self._run_edge_segment(image_bytes),
                             )
                             depth, d_ms, d_backend, d_model, codec_stats = depth_out
-                            alpha_mask, s_ms, seg_backend = seg_out
+                            e_mask, s_ms, seg_backend = seg_out
                             stages.append(
                                 StageExecution(
                                     stage="foreground_segmentation",
                                     node_id=edge_id,
                                     backend=seg_backend,
                                     duration_ms=round(s_ms, 2),
+                                    detail="edge offload matting",
                                 )
                             )
+                            is_real_neural = "fallback" not in seg_backend.lower()
+                            if req.isolate_foreground:
+                                if is_real_neural:
+                                    alpha_mask = e_mask
+                                else:
+                                    local_m, l_ms, l_back = await self._run_local_segment(
+                                        rgb, depth=depth
+                                    )
+                                    alpha_mask = local_m
+                                    seg_backend = l_back
+                                    stages.append(
+                                        StageExecution(
+                                            stage="subject_matting",
+                                            node_id=primary_id,
+                                            backend=l_back,
+                                            duration_ms=round(l_ms, 2),
+                                            detail="neural upgrade over edge fallback",
+                                        )
+                                    )
+                            elif is_real_neural:
+                                edge_neural_matte = e_mask
                         else:
                             depth, d_ms, d_backend, d_model, codec_stats = (
                                 await self._run_edge_depth(
@@ -629,10 +671,10 @@ class DistributedScheduler:
                         )
 
             else:
-                # policy == "auto" and quality in ("balanced", "high")
-                # Run GPU depth on cyberpowerpc IN PARALLEL with edge foreground
-                # segmentation on microdesktop when healthy!
-                if edge_ready and (req.isolate_foreground or req.quality == "high"):
+                # policy == "auto" and quality in ("high", "ultra")
+                # Run flagship GPU depth (Depth-Anything-V2-Large or Apple Depth Pro) on
+                # cyberpowerpc IN PARALLEL with BiRefNet ONNX matting on microdesktop!
+                if edge_ready:
                     execution_mode = "distributed_parallel"
 
                     async def _edge_assist() -> tuple[np.ndarray, float, str] | None:
@@ -667,13 +709,12 @@ class DistributedScheduler:
                                 node_id=edge_id,
                                 backend=seg_backend,
                                 duration_ms=round(s_ms, 2),
-                                detail="parallel edge assist",
+                                detail="parallel edge offload",
                             )
                         )
+                        is_real_neural = "fallback" not in seg_backend.lower()
                         if req.isolate_foreground:
-                            # Never accept a heuristic edge saliency fallback when local CUDA
-                            # neural matting (RMBG-1.4 / BiRefNet) is cached on cyberpowerpc!
-                            if "fallback" not in seg_backend.lower():
+                            if is_real_neural:
                                 alpha_mask = e_mask
                             else:
                                 local_m, l_ms, l_back = await self._run_local_segment(
@@ -690,6 +731,10 @@ class DistributedScheduler:
                                         detail="neural upgrade over edge fallback",
                                     )
                                 )
+                        elif is_real_neural:
+                            # Reuse microdesktop's neural BiRefNet matte directly for LDM / 360°
+                            # so cyberpowerpc skips redundant local RMBG-1.4!
+                            edge_neural_matte = e_mask
                     elif req.isolate_foreground:
                         failover_triggered = True
                         failover_reason = (
@@ -774,12 +819,12 @@ class DistributedScheduler:
                     )
                 )
 
-            # Optional neural RGB subject matte (cached RMBG-1.4 CUDA) for razor-sharp
-            # Two-Layer LDM / 360° silhouettes & snip smart-snap without clipping hair/temples
-            fg_subject_mask: np.ndarray | None = None
+            # Use microdesktop's neural BiRefNet matte if already computed off-node; otherwise
+            # fall back to local cached RMBG-1.4 CUDA for razor-sharp Two-Layer LDM / 360° silhouettes
+            fg_subject_mask: np.ndarray | None = edge_neural_matte
             has_snips = bool(req.snip_regions)
-            if alpha_mask is None and (
-                req.quality in ("balanced", "high")
+            if alpha_mask is None and fg_subject_mask is None and (
+                req.quality in ("balanced", "high", "ultra")
                 or req.full_360
                 or (has_snips and req.snip_smart_snap)
             ):
@@ -842,11 +887,16 @@ class DistributedScheduler:
             # Quality-adaptive mesh resolution when caller leaves default 384
             effective_grid = req.max_grid
             if effective_grid == 384:
-                if req.quality == "high":
+                if req.quality in ("high", "ultra"):
                     effective_grid = 512
                 elif req.quality == "fast":
                     effective_grid = 256
 
+            effective_fov = req.fov_deg
+            if abs(float(req.fov_deg) - 55.0) < 0.01 and self._last_estimated_fov_deg is not None:
+                effective_fov = float(self._last_estimated_fov_deg)
+
+            await self.registry.set_node_activity(primary_id, f"3D Mesh ({effective_grid})")
             try:
                 mesh_result = await asyncio.to_thread(
                     builder.build,
@@ -855,7 +905,7 @@ class DistributedScheduler:
                     mask=alpha_mask,
                     fg_subject_mask=fg_subject_mask,
                     depth_scale=req.depth_scale,
-                    fov_deg=req.fov_deg,
+                    fov_deg=effective_fov,
                     max_grid=effective_grid,
                     discontinuity_threshold=req.discontinuity_threshold,
                     smooth_iters=req.smooth_iters,
@@ -874,7 +924,7 @@ class DistributedScheduler:
                     mask=alpha_mask,
                     fg_subject_mask=fg_subject_mask,
                     depth_scale=req.depth_scale,
-                    fov_deg=req.fov_deg,
+                    fov_deg=effective_fov,
                     max_grid=effective_grid,
                     discontinuity_threshold=req.discontinuity_threshold,
                     smooth_iters=req.smooth_iters,
@@ -882,6 +932,8 @@ class DistributedScheduler:
                     job_id=jid,
                     export_formats=tuple(req.export_formats),
                 )
+            finally:
+                await self.registry.set_node_activity(primary_id, None)
             mesh_ms = (time.perf_counter() - t_mesh) * 1000.0
             geom_backend = str(getattr(mesh_result, "geometry_backend", "cpu"))
 

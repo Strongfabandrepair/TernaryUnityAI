@@ -105,9 +105,10 @@ export const HELP_ENTRIES = {
     summary:
       "Controls how smart the AI depth model is and how finely detailed the 3D triangle mesh is built. Higher tiers capture finer facial curves and textures, taking slightly longer.",
     cases: [
-      "<strong>Fast (256-grid, ~0.5–1\u00a0s):</strong> Rapid rough drafts, testing angles, and live iteration when experimenting.",
-      "<strong>Balanced (384-grid, ~1\u00a0s):</strong> Everyday sweet spot for rooms, landscapes, products, and general photos.",
-      "<strong>High (512-grid, ~1.5–3\u00a0s):</strong> Maximum facial &amp; surface fidelity on your RTX 5070 GPU — best for close-up portraits, hero Unity assets, and final exports.",
+      "<strong>Fast (256-grid, ~0.5–1\u00a0s):</strong> 100% offloaded to your Beelink SER9 edge node when online so your desktop stays completely free.",
+      "<strong>Balanced (384-grid, ~1\u00a0s):</strong> Multitask sweet spot — offloads AI depth &amp; BiRefNet matting to Beelink SER9 while keeping silky 384-grid CUDA geometry.",
+      "<strong>High (512-grid, ~1.5–3\u00a0s):</strong> Depth-Anything-V2-Large on your RTX 5070 in parallel with BiRefNet matting on Beelink SER9.",
+      "<strong>Ultra — Depth Pro (512-grid, SOTA):</strong> Runs Apple Depth Pro (metric depth + auto camera FOV + razor-sharp hair &amp; thin-object boundaries) on RTX 5070 alongside parallel Beelink SER9 matting.",
     ],
     tip: "Start with Balanced or Fast to verify framing, then click High when you are ready to export your final .GLB.",
   },
@@ -265,14 +266,15 @@ const GUIDE_SECTIONS = [
 // ── Dynamic 1-Line Plain-English Subtitles ──────────────────────────────────
 
 const QUALITY_HINTS = {
-  fast: "Fastest preview (~0.5–1 s) — lightweight depth & mesh for quick drafts and iteration.",
-  balanced: "Everyday sweet spot (~1 s) — smooth 3D detail for rooms, objects, and everyday photos.",
-  high: "Maximum facial & surface fidelity on your RTX 5070 GPU (~1.5–3 s) — best for portraits & final exports.",
+  fast: "Fastest preview (~0.5–1 s) — 100% offloaded to Beelink SER9 so cyberpowerpc stays free.",
+  balanced: "Multitask sweet spot (~1 s) — offloads AI depth & BiRefNet matting to Beelink SER9 when online.",
+  high: "Depth-Anything-V2-Large on RTX 5070 in parallel with BiRefNet matting on Beelink SER9.",
+  ultra: "Apple Depth Pro (SOTA metric depth + auto camera FOV + sharp hair/edges) on RTX 5070 + parallel edge matting.",
 };
 
 const ROUTING_HINTS = {
-  auto: "Pairs your RTX 5070 desktop with Beelink SER9 NPU automatically, with instant failover if offline.",
-  prefer_edge: "Runs AI depth on your quiet Beelink SER9 mini-PC first to keep your RTX 5070 free.",
+  auto: "Offloads Fast & Balanced AI to Beelink SER9 so you can multitask; pairs RTX 5070 + Edge BiRefNet in parallel for High / Ultra.",
+  prefer_edge: "Offloads AI depth & matting to your quiet Beelink SER9 mini-PC first to keep your RTX 5070 free.",
   local_gpu: "Runs everything locally on your cyberpowerpc RTX 5070 with zero network hops.",
   local_cpu: "Runs purely on desktop CPU — useful if GPU memory is busy or for troubleshooting.",
 };

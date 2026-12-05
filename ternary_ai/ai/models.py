@@ -138,6 +138,17 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         recommended_for="High-quality studio reconstruction on RTX 5070 (BF16/FP16)",
         default_input_size=(518, 518),
     ),
+    "depth-pro-hf": ModelSpec(
+        key="depth-pro-hf",
+        repo_id="apple/DepthPro-hf",
+        kind="hf_transformers",
+        task="depth",
+        approx_size_mb=1900.0,
+        license="Apple-AMLR (research / non-commercial)",
+        description="Apple Depth Pro (High-Res Metric Depth + Auto Focal Length / FOV, razor-sharp hair & object edges).",
+        recommended_for="Ultra quality tier on RTX 5070 12 GB — sharpest boundaries and automatic camera FOV estimation",
+        default_input_size=(1536, 1536),
+    ),
     "birefnet-onnx": ModelSpec(
         key="birefnet-onnx",
         repo_id="onnx-community/BiRefNet-ONNX",
@@ -168,6 +179,7 @@ QUALITY_TO_HF_MODEL: dict[str, str] = {
     "fast": "depth-v2-small-hf",
     "balanced": "depth-v2-base-hf",
     "high": "depth-v2-large-hf",
+    "ultra": "depth-pro-hf",
 }
 
 

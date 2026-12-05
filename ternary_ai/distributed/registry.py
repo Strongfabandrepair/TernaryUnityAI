@@ -52,6 +52,7 @@ class ManagedNode:
     last_error: str | None = None
     jobs_completed: int = 0
     total_inference_ms: float = 0.0
+    active_task: str | None = None
     metrics: NodeMetrics = field(default_factory=NodeMetrics)
 
     def to_schema(self) -> NodeStatus:
@@ -76,6 +77,7 @@ class ManagedNode:
             last_error=self.last_error,
             jobs_completed=self.jobs_completed,
             avg_inference_ms=avg_ms,
+            active_task=self.active_task,
             metrics=self.metrics,
         )
 
@@ -271,6 +273,20 @@ class NodeRegistry:
             return
         node.jobs_completed += 1
         node.total_inference_ms += max(0.0, float(duration_ms))
+
+    async def set_node_activity(self, node_id: str, active_task: str | None) -> None:
+        """Update a node's live in-flight task label and push immediate WS telemetry."""
+        node = self._nodes.get(node_id)
+        if node is None:
+            return
+        if node.active_task == active_task:
+            return
+        node.active_task = active_task
+        if self._on_state_change is not None:
+            try:
+                await self._on_state_change(node.to_schema())
+            except Exception:
+                pass
 
     async def record_remote_success(
         self,

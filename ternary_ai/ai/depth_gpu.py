@@ -43,6 +43,7 @@ class DepthResult:
     model_id: str
     device: str
     input_shape: tuple[int, int]
+    fov_deg: float | None = None
 
 
 def to_rgb_uint8(image: np.ndarray | Image.Image) -> np.ndarray:
@@ -262,7 +263,12 @@ class GPUDepthEstimator:
             "cache_dir": str(self.models_dir / "hf_cache"),
             "local_files_only": self.local_files_only,
         }
-        processor = AutoImageProcessor.from_pretrained(source, **load_kwargs)
+        # Prefer TorchVision-accelerated fast image processors (eliminates slow-processor warnings
+        # and speeds up preprocessing on RTX 5070 / PyTorch CUDA) with graceful fallback.
+        try:
+            processor = AutoImageProcessor.from_pretrained(source, use_fast=True, **load_kwargs)
+        except TypeError:
+            processor = AutoImageProcessor.from_pretrained(source, **load_kwargs)
         model = AutoModelForDepthEstimation.from_pretrained(source, **load_kwargs)
         model.eval()
         if dev.startswith("cuda") and amp_dtype in (torch.float16, torch.bfloat16):
@@ -319,18 +325,51 @@ class GPUDepthEstimator:
                 elif predicted_depth.ndim == 2:
                     predicted_depth = predicted_depth.unsqueeze(0).unsqueeze(0)
 
+                # Metric depth models (e.g. Apple Depth Pro) output distance in meters (smaller = nearer),
+                # whereas Depth Anything V2 outputs inverse-depth disparity (larger = nearer).
+                is_metric_distance = (
+                    "depthpro" in self._active_model_id.lower()
+                    or "depthpro" in type(self._model).__name__.lower()
+                )
+                pred_f = predicted_depth.float()
+                finite_mask = torch.isfinite(pred_f)
+                pred_min = float(pred_f[finite_mask].min().item()) if bool(finite_mask.any()) else 0.0
+                pred_max = float(pred_f[finite_mask].max().item()) if bool(finite_mask.any()) else 1.0
+
+                interp_mode = "bilinear" if is_metric_distance else "bicubic"
                 resized = F.interpolate(
-                    predicted_depth.float(),
+                    pred_f,
                     size=(orig_h, orig_w),
-                    mode="bicubic",
+                    mode=interp_mode,
                     align_corners=False,
                 ).squeeze(0).squeeze(0)
+                if pred_max > pred_min:
+                    resized = resized.clamp(min=pred_min, max=pred_max)
+
+                # Extract optional camera FOV predicted by Apple Depth Pro
+                est_fov_deg: float | None = None
+                fov_attr = getattr(outputs, "field_of_view", None)
+                if fov_attr is not None:
+                    try:
+                        fv = float(fov_attr.detach().float().cpu().reshape(-1)[0].item())
+                        if np.isfinite(fv) and 20.0 <= fv <= 115.0:
+                            est_fov_deg = round(fv, 2)
+                    except Exception:
+                        est_fov_deg = None
 
             if is_cuda:
                 torch.cuda.synchronize()
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-            depth_np = normalize_depth(resized.detach().cpu().numpy())
+            raw_np = resized.detach().cpu().numpy()
+            if is_metric_distance:
+                finite = raw_np[np.isfinite(raw_np) & (raw_np > 1e-4)]
+                if finite.size > 0:
+                    d_lo = max(0.05, float(np.percentile(finite, 0.5)))
+                    d_hi = max(d_lo + 0.1, float(np.percentile(finite, 99.5)))
+                    clamped_m = np.clip(np.nan_to_num(raw_np, nan=d_hi, posinf=d_hi, neginf=d_lo), d_lo, d_hi)
+                    raw_np = 1.0 / clamped_m
+            depth_np = normalize_depth(raw_np)
             backend = "pytorch-cuda" if is_cuda else "pytorch-cpu"
             return DepthResult(
                 depth=depth_np,
@@ -339,6 +378,7 @@ class GPUDepthEstimator:
                 model_id=self._active_model_id,
                 device=self._device_label,
                 input_shape=(orig_h, orig_w),
+                fov_deg=est_fov_deg,
             )
 
     def get_status(self) -> dict[str, Any]:

@@ -280,8 +280,13 @@ function cycleLighting() {
 
 // ── Cluster Telemetry & WebSocket ───────────────────────────────────────────
 
-function setStatusPill(pillEl, textEl, status) {
-  pillEl.classList.remove("pill-online", "pill-degraded", "pill-offline", "pill-muted");
+function setStatusPill(pillEl, textEl, status, activeTask = null) {
+  pillEl.classList.remove("pill-online", "pill-degraded", "pill-offline", "pill-muted", "pill-working");
+  if (activeTask) {
+    pillEl.classList.add("pill-working");
+    textEl.textContent = activeTask;
+    return;
+  }
   if (status === "online") pillEl.classList.add("pill-online");
   else if (status === "degraded") pillEl.classList.add("pill-degraded");
   else pillEl.classList.add("pill-offline");
@@ -298,7 +303,15 @@ function renderClusterSnapshot(cluster) {
     const m = primary.metrics || {};
     $("primary-name").textContent = primary.node_id;
     $("primary-hw").textContent = primary.hardware_label || m.gpu_name || "Primary Workstation";
-    setStatusPill($("primary-status-pill"), $("primary-status-text"), primary.status);
+    setStatusPill($("primary-status-pill"), $("primary-status-text"), primary.status, primary.active_task);
+    const pCard = $("card-primary");
+    if (pCard) pCard.classList.toggle("node-working", Boolean(primary.active_task));
+    const pJobs = $("primary-jobs-badge");
+    if (pJobs) {
+      const jc = primary.jobs_completed || 0;
+      const avg = primary.avg_inference_ms != null ? ` · ${Math.round(primary.avg_inference_ms)} ms` : "";
+      pJobs.textContent = `${jc} job${jc === 1 ? "" : "s"}${avg}`;
+    }
 
     const vramUsed = m.gpu_vram_used_mb || 0;
     const vramTotal = m.gpu_vram_total_mb || 0;
@@ -332,7 +345,18 @@ function renderClusterSnapshot(cluster) {
     const m = edge.metrics || {};
     $("edge-name").textContent = edge.node_id;
     $("edge-hw").textContent = edge.hardware_label || "Beelink SER9 Edge NPU";
-    setStatusPill($("edge-status-pill"), $("edge-status-text"), edge.status);
+    setStatusPill($("edge-status-pill"), $("edge-status-text"), edge.status, edge.active_task);
+    const eCard = $("card-edge");
+    if (eCard) eCard.classList.toggle("node-working", Boolean(edge.active_task));
+    const linkEl = $("mesh-link");
+    if (linkEl) linkEl.classList.toggle("mesh-active", Boolean(edge.active_task));
+    const eJobs = $("edge-jobs-badge");
+    if (eJobs) {
+      const jc = edge.jobs_completed || 0;
+      const avg = edge.avg_inference_ms != null ? ` · ${Math.round(edge.avg_inference_ms)} ms` : "";
+      eJobs.textContent = `${jc} offloaded${avg}`;
+      eJobs.classList.toggle("has-work", jc > 0);
+    }
 
     const cbBadge = $("edge-cb-badge");
     cbBadge.classList.remove("cb-healthy", "cb-open", "cb-half");

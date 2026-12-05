@@ -8,7 +8,7 @@
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX%20Runtime-VitisAI%20%7C%20DirectML-005CED?style=for-the-badge&logo=onnx&logoColor=white" alt="ONNX Runtime" /></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-Web%20Studio%20%26%20WS-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
   <a href="UnityProject/README.md"><img src="https://img.shields.io/badge/Unity%20URP-2022.3%20LTS%20%7C%20Unity%206%20%7C%20Quest%203-000000?style=for-the-badge&logo=unity&logoColor=white" alt="Unity URP Quest 3" /></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/Tests-78%2F78%20Passed-4EA87E?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 78/78 Passed" /></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/Tests-80%2F80%20Passed-4EA87E?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 80/80 Passed" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-D8A456?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -47,7 +47,7 @@ Most monocular 2D-to-3D scripts produce torn "rubber-sheet" geometry, lock you i
 
 | Pillar | What You Get in v2.0 |
 | :--- | :--- |
-| **Neural Depth, Matting & Inpainting** | Depth Anything V2 Small/Base/Large (PyTorch CUDA 12.8 BF16/FP16 on RTX 5070 `sm_120`), ONNX FP16/FP32/INT8 (`VitisAI NPU → DirectML iGPU → CPU`), optional cached **`RMBG-1.4`** CUDA matting & **`Big-LaMa`** CUDA background inpainting, plus `BiRefNet ONNX` / zero-download depth-saliency & OpenCV fallbacks. |
+| **Neural Depth, Matting & Inpainting** | **Apple Depth Pro** (`apple/DepthPro-hf`, `ultra` tier — high-res metric depth + auto camera FOV + razor-sharp hair/object edges) and Depth Anything V2 Small/Base/Large (PyTorch CUDA 12.8 BF16/FP16 with TorchVision `use_fast=True` preprocessing on RTX 5070 `sm_120`), ONNX FP16/FP32/INT8 (`VitisAI NPU → DirectML iGPU → CPU`), **`BiRefNet ONNX FP16`** offloaded to `microdesktop` DirectML iGPU + cached **`RMBG-1.4`** CUDA matting & **`Big-LaMa`** CUDA background inpainting. |
 | **Balanced Ternary Core** | Complete `TernaryCore` (`Trit`, `Tryte`, `Word`, `TernaryALU`, 30-opcode `TernaryVM`, GF(3) SECDED `TernaryECCMemory`), BitNet b1.58-style 5-trit/byte depth codec (**~20× compression**), and `{-1, 0, +1}` discontinuity mask classifier. |
 | **Distributed Self-Healing Cluster** | Dual-endpoint LAN → Tailscale MagicDNS discovery, proxy-safe RPC (`trust_env=False`), 3-state circuit breaker failover, parallel `high`-tier execution (GPU depth + Edge matting simultaneously), and work-stealing batch fanout. |
 | **Seamless Two-Layer LDM Builder** | True `1/Z` inverse-depth projection, quality-adaptive grids (`256`/`384`/`512`), RANSAC planar background fitting, Screened Poisson harmonic dome inflation, 2D isotropic face smoothing, native-resolution 2-primitive `.glb` export (plus `.obj`+`.mtl` and `.ply`), and denoised PBR Normal/AO/Roughness maps. |
@@ -89,7 +89,7 @@ All numbers below were measured live on **1024×768** scenes across `cyberpowerp
 
 ## v2.1 – v2.2 Spatial Reconstruction, Snipping Tool & Hardware Upgrades
 
-All major pipeline, UI, and edge-service upgrades are verified end-to-end (**78/78 pytest passing**):
+All major pipeline, UI, and edge-service upgrades are verified end-to-end (**80/80 pytest passing**):
 
 1. **Interactive Photo Snipping & Multi-Item Isolation Tool (`ternary_ai/ai/snip_selector.py`, `static/snip-tool.js`)**: Draw **Rectangle Boxes (`B`)**, **Freeform Lassos (`L`)**, or **Brush Strokes (`P`)** directly on any uploaded photo or sample in **`+ Keep Item`** or **`− Cut Out`** mode. **Smart AI Snap** combines cached CUDA `RMBG-1.4` for primary subjects with fast OpenCV GrabCut + depth pruning for arbitrary mid-ground/background objects, includes an instant dimmed-background **Preview Cutout** (`/api/v1/snip/preview`), and isolates single or multiple user-snipped objects cleanly into standalone 3D / 360° meshes or Two-Layer LDM layers.
 2. **Real-Photograph Discontinuity Purification & Unobstructed 360° Orbits (`mesh_builder.py`, `head_3dmm_360.py`, `scheduler.py`)**:

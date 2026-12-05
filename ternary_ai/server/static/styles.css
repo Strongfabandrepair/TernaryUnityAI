@@ -2726,6 +2726,63 @@ select:focus-visible,
   z-index: 8;
 }
 
+/* Live Active-Workload Pulse & Offloaded Job Counter on Node Cards */
+.node-jobs-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(25, 25, 22, 0.85);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: border-color 180ms ease, color 180ms ease, background 180ms ease;
+}
+
+.node-jobs-badge.has-work {
+  border-color: rgba(78, 168, 126, 0.45);
+  background: rgba(78, 168, 126, 0.14);
+  color: #8ee0b7;
+}
+
+.pill-working {
+  background: rgba(232, 188, 116, 0.2) !important;
+  border-color: rgba(232, 188, 116, 0.72) !important;
+  color: #f8e6c1 !important;
+}
+
+.pill-working .dot {
+  background: #e8bc74 !important;
+  box-shadow: 0 0 10px #e8bc74;
+  animation: workPulse 0.9s ease-in-out infinite;
+}
+
+.node-card.node-working {
+  border-color: rgba(232, 188, 116, 0.65);
+  box-shadow: 0 14px 36px rgba(216, 164, 86, 0.18), inset 0 1px 0 rgba(255, 246, 224, 0.12);
+}
+
+.mesh-link.mesh-active {
+  border-color: rgba(232, 188, 116, 0.62);
+}
+
+.mesh-link.mesh-active .mesh-pulse {
+  animation-duration: 0.65s;
+  background: linear-gradient(90deg, transparent, #e8bc74, #4ea87e, transparent);
+}
+
+@keyframes workPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.35);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -86,6 +86,9 @@ class EdgeWorkerState:
         self._depth_lock = asyncio.Lock()
         self._segment_lock = asyncio.Lock()
         self.loaded_models: list[str] = []
+        self.active_requests: int = 0
+        self.jobs_completed: int = 0
+        self.last_inference_ms: float | None = None
 
     def _get_or_init_depth_estimator(self) -> Any:
         if self._depth_estimator is not None:
@@ -147,7 +150,7 @@ def create_edge_app(
     app = FastAPI(
         title="TernaryUnityAI Edge Worker",
         description="Lightweight ONNX NPU/DirectML edge inference worker (Beelink SER9)",
-        version="2.0.0",
+        version="2.2.0",
     )
     app.state.edge_state = state
 
@@ -174,6 +177,9 @@ def create_edge_app(
         data["status"] = "ok"
         data["role"] = "edge"
         data["auth_enabled"] = bool(state.api_key)
+        data["active_requests"] = state.active_requests
+        data["jobs_completed"] = state.jobs_completed
+        data["last_inference_ms"] = state.last_inference_ms
         data["npu_profile"] = resolved_prof.name
         data["xdna2_ready"] = bool(xdna_env.get("xdna2_ready", False))
         data["supported_npu_profiles"] = xdna_env.get("supported_profiles", [])
@@ -192,11 +198,17 @@ def create_edge_app(
         raw = await file.read()
         rgb = _decode_upload_rgb(raw)
 
-        async with state._depth_lock:
-            t0 = time.perf_counter()
-            estimator = await asyncio.to_thread(state._get_or_init_depth_estimator)
-            result = await asyncio.to_thread(estimator.estimate, rgb)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        state.active_requests += 1
+        try:
+            async with state._depth_lock:
+                t0 = time.perf_counter()
+                estimator = await asyncio.to_thread(state._get_or_init_depth_estimator)
+                result = await asyncio.to_thread(estimator.estimate, rgb)
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        finally:
+            state.active_requests = max(0, state.active_requests - 1)
+            state.jobs_completed += 1
+            state.last_inference_ms = round(elapsed_ms, 2) if "elapsed_ms" in locals() else None
 
         depth, est_ms, provider, model_id = _extract_depth_array(result)
         if est_ms <= 0:
@@ -258,14 +270,20 @@ def create_edge_app(
         raw = await file.read()
         rgb = _decode_upload_rgb(raw)
 
-        async with state._segment_lock:
-            t0 = time.perf_counter()
-            segmenter = await asyncio.to_thread(state._get_or_init_segmenter)
-            if hasattr(segmenter, "segment"):
-                res = await asyncio.to_thread(segmenter.segment, rgb)
-            else:
-                res = await asyncio.to_thread(segmenter, rgb)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        state.active_requests += 1
+        try:
+            async with state._segment_lock:
+                t0 = time.perf_counter()
+                segmenter = await asyncio.to_thread(state._get_or_init_segmenter)
+                if hasattr(segmenter, "segment"):
+                    res = await asyncio.to_thread(segmenter.segment, rgb)
+                else:
+                    res = await asyncio.to_thread(segmenter, rgb)
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        finally:
+            state.active_requests = max(0, state.active_requests - 1)
+            state.jobs_completed += 1
+            state.last_inference_ms = round(elapsed_ms, 2) if "elapsed_ms" in locals() else None
 
         alpha, est_ms, backend = _extract_segment_result(res)
         if est_ms <= 0:

@@ -62,6 +62,7 @@ class NodeStatus(BaseModel):
     last_error: str | None = None
     jobs_completed: int = 0
     avg_inference_ms: float | None = None
+    active_task: str | None = None
     metrics: NodeMetrics = Field(default_factory=NodeMetrics)
 
 
@@ -78,7 +79,7 @@ class SnipRegion(BaseModel):
 class ReconstructRequest(BaseModel):
     """Parameters controlling a 2D-to-3D reconstruction job."""
 
-    quality: Literal["fast", "balanced", "high"] = "balanced"
+    quality: Literal["fast", "balanced", "high", "ultra"] = "balanced"
     routing_policy: Literal["auto", "prefer_edge", "local_gpu", "local_cpu"] = "auto"
     depth_scale: float = Field(default=1.0, ge=0.2, le=5.0)
     fov_deg: float = Field(default=55.0, ge=20.0, le=120.0)
@@ -132,7 +133,7 @@ class ReconstructResponse(BaseModel):
     created_at: str = Field(default_factory=utc_now_iso)
     completed_at: str | None = None
     source_name: str = "upload.png"
-    quality: Literal["fast", "balanced", "high"] = "balanced"
+    quality: Literal["fast", "balanced", "high", "ultra"] = "balanced"
     routing_policy: Literal["auto", "prefer_edge", "local_gpu", "local_cpu"] = "auto"
     execution_mode: str = "local"
     nodes_used: list[str] = Field(default_factory=list)

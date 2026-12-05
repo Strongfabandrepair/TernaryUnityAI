@@ -110,6 +110,7 @@
           </div>
         </div>
         <div class="node-badges">
+          <span class="node-jobs-badge" id="primary-jobs-badge" title="Jobs completed and average inference latency on cyberpowerpc">0 jobs</span>
           <span class="status-pill pill-online" id="primary-status-pill">
             <span class="dot"></span><span id="primary-status-text">online</span>
           </span>
@@ -173,6 +174,7 @@
           </div>
         </div>
         <div class="node-badges">
+          <span class="node-jobs-badge" id="edge-jobs-badge" title="Tasks offloaded to microdesktop and average edge inference latency">0 offloaded</span>
           <span class="status-pill pill-offline" id="edge-status-pill">
             <span class="dot"></span><span id="edge-status-text">offline</span>
           </span>
@@ -362,11 +364,12 @@
             <button type="button" class="help-btn" data-help="quality" aria-label="Explain Quality Tier" title="What does Quality Tier do?">?</button>
           </div>
           <div class="segmented" id="quality-segment">
-            <button type="button" class="seg-btn" data-value="fast" title="Fastest preview — ideal for quick drafts and experimenting">Fast</button>
-            <button type="button" class="seg-btn active" data-value="balanced" title="Best everyday mix of speed and smooth 3D detail">Balanced</button>
-            <button type="button" class="seg-btn" data-value="high" title="Maximum facial and surface detail on your RTX 5070 GPU">High</button>
+            <button type="button" class="seg-btn" data-value="fast" title="Fastest preview — 100% offloaded to microdesktop so your desktop stays free">Fast</button>
+            <button type="button" class="seg-btn active" data-value="balanced" title="Multitask sweet spot — offloads depth &amp; matting to microdesktop when online">Balanced</button>
+            <button type="button" class="seg-btn" data-value="high" title="Depth-Anything-V2-Large on RTX 5070 in parallel with BiRefNet matting on microdesktop">High</button>
+            <button type="button" class="seg-btn" data-value="ultra" title="Apple Depth Pro (SOTA metric depth + auto camera FOV + razor-sharp hair/object edges) on RTX 5070 + parallel microdesktop matting">Ultra</button>
           </div>
-          <div class="control-hint" id="hint-quality">Everyday sweet spot — smooth detail for portraits &amp; rooms (~1 s).</div>
+          <div class="control-hint" id="hint-quality">Multitask sweet spot — offloads AI depth &amp; matting to microdesktop so cyberpowerpc stays free.</div>
         </div>
 
         <!-- Distributed Routing Policy -->
@@ -376,12 +379,12 @@
             <button type="button" class="help-btn" data-help="routing" aria-label="Explain Distributed Routing Policy" title="How are desktop GPU and mini-PC NPU used?">?</button>
           </div>
           <select id="routing-select" class="select-input">
-            <option value="auto" selected>Auto — RTX 5070 + Edge NPU (Recommended)</option>
-            <option value="prefer_edge">Prefer Edge — Beelink SER9 NPU (auto failover)</option>
+            <option value="auto" selected>Auto — Edge-First Offload + Parallel RTX 5070 (Recommended)</option>
+            <option value="prefer_edge">Prefer Edge — Max Offload to Beelink SER9 (auto failover)</option>
             <option value="local_gpu">Local GPU Only — cyberpowerpc RTX 5070</option>
             <option value="local_cpu">Local CPU Only — Desktop CPU fallback</option>
           </select>
-          <div class="control-hint" id="hint-routing">Automatically pairs your RTX 5070 desktop with Beelink SER9, with instant backup if offline.</div>
+          <div class="control-hint" id="hint-routing">Offloads Fast &amp; Balanced AI to Beelink SER9 so you can multitask, and pairs RTX 5070 + BiRefNet Edge in parallel for High / Ultra.</div>
         </div>
 
         <!-- Depth Relief Scale -->
