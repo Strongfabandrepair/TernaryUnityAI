@@ -315,9 +315,19 @@ class NodeRegistry:
             if health_payload:
                 node.metrics = self._parse_edge_metrics(health_payload)
                 provider = node.metrics.active_onnx_provider or "CPUExecutionProvider"
+                prov_short = provider.replace("ExecutionProvider", "")
+                npu_prof = node.metrics.npu_profile
                 node.hardware_label = (
-                    f"Beelink SER9 Edge ({provider.replace('ExecutionProvider', '')})"
+                    f"Beelink SER9 Edge ({prov_short} · {npu_prof})"
+                    if npu_prof
+                    else f"Beelink SER9 Edge ({prov_short})"
                 )
+                remote_jobs = int(health_payload.get("jobs_completed") or 0)
+                if remote_jobs > node.jobs_completed:
+                    node.jobs_completed = remote_jobs
+                    last_ms = float(health_payload.get("last_inference_ms") or 0.0)
+                    if node.total_inference_ms == 0.0 and last_ms > 0.0:
+                        node.total_inference_ms = remote_jobs * last_ms
 
             schema = node.to_schema()
             if (node.status, node.circuit_state) != prev:
@@ -372,6 +382,8 @@ class NodeRegistry:
             gpu_name=payload.get("gpu_name"),
             onnx_providers=list(payload.get("onnx_providers", [])),
             active_onnx_provider=payload.get("active_onnx_provider"),
+            npu_profile=payload.get("npu_profile"),
+            xdna2_ready=bool(payload.get("xdna2_ready", False)),
             uptime_s=float(payload.get("uptime_s", 0.0)),
             loaded_models=list(payload.get("loaded_models", [])),
             collected_at=utc_now_iso(),

@@ -29,6 +29,12 @@ def _load_cfg(config_path: str | None = None) -> Any:
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
+    import os
+
+    os.environ.setdefault(
+        "PYTORCH_CUDA_ALLOC_CONF",
+        "max_split_size_mb:64,garbage_collection_threshold:0.55",
+    )
     import uvicorn
 
     from ternary_ai.server.app import create_app

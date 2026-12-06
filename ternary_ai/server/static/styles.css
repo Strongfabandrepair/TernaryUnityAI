@@ -2543,6 +2543,14 @@ body {
   background: linear-gradient(90deg, #059669, #34d399) !important;
 }
 
+.fill-amber {
+  background: linear-gradient(90deg, #d97706, #fbbf24) !important;
+}
+
+.fill-rose {
+  background: linear-gradient(90deg, #dc2626, #f87171) !important;
+}
+
 .meter-fill {
   transition: width 420ms var(--ease-detent);
 }
@@ -3201,6 +3209,14 @@ select:focus-visible,
 
 .fill-emerald {
   background: linear-gradient(90deg, #059669, #34d399) !important;
+}
+
+.fill-amber {
+  background: linear-gradient(90deg, #d97706, #fbbf24) !important;
+}
+
+.fill-rose {
+  background: linear-gradient(90deg, #dc2626, #f87171) !important;
 }
 
 .role-primary {

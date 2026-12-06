@@ -6,6 +6,12 @@ import sys
 
 
 def main() -> int:
+    import os
+
+    os.environ.setdefault(
+        "PYTORCH_CUDA_ALLOC_CONF",
+        "max_split_size_mb:64,garbage_collection_threshold:0.55",
+    )
     from ternary_ai.cli import main as cli_main
 
     return cli_main()

@@ -240,6 +240,8 @@ def decide_model_routing(
                     edge_assist=True,
                     reason=f"Fast tier offloaded to {edge_node_id} DirectML so {primary_node_id} stays free",
                 )
+            want_seg = bool(isolate_foreground or full_360 or has_snips)
+            seg_note = "Base ONNX + BiRefNet" if want_seg else "Base ONNX"
             return RoutingDecision(
                 requested_scene=scene_preset,
                 detected_scene=detected,
@@ -247,46 +249,57 @@ def decide_model_routing(
                 model_label="Depth-Anything-V2-Base ONNX FP16 (Edge)",
                 primary_node=edge_node_id,
                 edge_assist=True,
-                reason=f"Balanced tier offloaded to {edge_node_id} DirectML (Base ONNX + BiRefNet) so {primary_node_id} stays free",
+                reason=f"Balanced tier offloaded to {edge_node_id} DirectML ({seg_note}) so {primary_node_id} stays free",
             )
 
     # 4. Landscape / Architecture / Open-World -> Microsoft MoGe-2 (Metric 3D + Native Normals + FOV)
     if detected == "landscape" and moge2_available and (quality in ("high", "ultra") or scene_preset == "landscape"):
+        edge_seg = bool(edge_healthy and routing_policy == "auto" and (isolate_foreground or full_360 or has_snips))
         return RoutingDecision(
             requested_scene=scene_preset,
             detected_scene="landscape",
             engine="moge2",
             model_label="Microsoft MoGe-2 ViT-L (Metric + Normals)",
             primary_node=primary_node_id,
-            edge_assist=edge_healthy and routing_policy == "auto",
+            edge_assist=edge_seg,
             reason=(
                 f"{scene_reason} → Microsoft MoGe-2 (metric 3D + native surface normals + camera FOV) on {primary_node_id}"
+                + (f" + parallel BiRefNet on {edge_node_id}" if edge_seg else "")
             ),
         )
 
     # 5. Ultra OR Portrait at High/Ultra -> Apple Depth Pro (1536px metric depth + auto FOV + sharp hair)
     if depth_pro_available and (quality == "ultra" or (detected == "portrait" and quality == "high")):
+        parallel_edge = bool(
+            edge_healthy
+            and routing_policy == "auto"
+            and (detected == "portrait" or isolate_foreground or full_360 or has_snips)
+        )
         return RoutingDecision(
             requested_scene=scene_preset,
             detected_scene=detected,
             engine="depth_pro",
             model_label="Apple Depth Pro (1536px Metric + Auto FOV)",
             primary_node=primary_node_id,
-            edge_assist=edge_healthy and routing_policy == "auto",
+            edge_assist=parallel_edge,
             reason=(
                 f"{scene_reason} → Apple Depth Pro on {primary_node_id} RTX 5070"
-                + (f" + parallel BiRefNet on {edge_node_id}" if (edge_healthy and routing_policy == "auto") else "")
+                + (f" + parallel BiRefNet on {edge_node_id}" if parallel_edge else "")
             ),
         )
 
     # 6. General GPU fallback -> Depth-Anything-V2 (Small / Base / Large)
     tier_label = {"fast": "Small", "balanced": "Base", "high": "Large", "ultra": "Large"}.get(quality, "Base")
+    edge_seg = bool(edge_healthy and routing_policy == "auto" and (isolate_foreground or full_360 or has_snips))
     return RoutingDecision(
         requested_scene=scene_preset,
         detected_scene=detected,
         engine="depth_v2_gpu",
         model_label=f"Depth-Anything-V2-{tier_label} (CUDA)",
         primary_node=primary_node_id,
-        edge_assist=edge_healthy and routing_policy == "auto",
-        reason=f"{scene_reason} → Depth-Anything-V2-{tier_label} on {primary_node_id} RTX 5070",
+        edge_assist=edge_seg,
+        reason=(
+            f"{scene_reason} → Depth-Anything-V2-{tier_label} on {primary_node_id} RTX 5070"
+            + (f" + parallel BiRefNet on {edge_node_id}" if edge_seg else "")
+        ),
     )

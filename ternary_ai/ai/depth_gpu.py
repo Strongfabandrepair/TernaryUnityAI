@@ -130,6 +130,7 @@ class GPUDepthEstimator:
         self._active_model_id: str | None = None
         self._processor: Any = None
         self._model: Any = None
+        self._cpu_cache: dict[str, tuple[Any, Any, str]] = {}
 
     @property
     def active_quality(self) -> str | None:
@@ -200,9 +201,48 @@ class GPUDepthEstimator:
         assert self._device_label is not None
         return self._device_label
 
+    def offload_to_cpu(self) -> None:
+        """Move active model weights to CPU RAM cache and release CUDA VRAM."""
+        with self._lock:
+            self._offload_unlocked()
+
+    def _offload_unlocked(self) -> None:
+        if self._model is not None and self._processor is not None and self._active_quality is not None:
+            try:
+                self._model.to("cpu")
+            except Exception:  # noqa: BLE001
+                self._unload_unlocked()
+                return
+            tier_key = self._active_quality
+            self._cpu_cache[tier_key] = (
+                self._model,
+                self._processor,
+                self._active_model_id or "",
+            )
+            while len(self._cpu_cache) > 2:
+                oldest_key = next(iter(self._cpu_cache))
+                if oldest_key != tier_key:
+                    self._cpu_cache.pop(oldest_key, None)
+                else:
+                    break
+            self._model = None
+            self._processor = None
+            self._active_quality = None
+            self._active_model_id = None
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except ImportError:
+                pass
+            return
+        self._unload_unlocked()
+
     def unload(self) -> None:
         """Release active model weights from GPU/CPU memory and clear CUDA cache."""
         with self._lock:
+            self._cpu_cache.clear()
             self._unload_unlocked()
 
     def _unload_unlocked(self) -> None:
@@ -254,19 +294,33 @@ class GPUDepthEstimator:
         if self._model is not None and self._processor is not None and self._active_quality == tier:
             return
 
-        # Free previous tier's VRAM before loading the new tier
+        # Stash previous tier in CPU RAM instead of destroying weights from disk
         if self._model is not None:
             logger.info(
-                "Switching GPUDepthEstimator tier %s -> %s; releasing VRAM.",
+                "Switching GPUDepthEstimator tier %s -> %s; offloading previous tier to CPU RAM.",
                 self._active_quality,
                 tier,
             )
-            self._unload_unlocked()
+            self._offload_unlocked()
 
         import torch
         from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
         dev, label, amp_dtype = self._resolve_device_and_dtype()
+
+        if tier in self._cpu_cache:
+            model, processor, repo_id = self._cpu_cache.pop(tier)
+            if dev.startswith("cuda") and amp_dtype in (torch.float16, torch.bfloat16):
+                model.to(device=dev, dtype=amp_dtype)
+            else:
+                model.to(device=dev)
+            model.eval()
+            self._processor = processor
+            self._model = model
+            self._active_quality = tier
+            self._active_model_id = repo_id
+            return
+
         source, repo_id = self._resolve_model_source(tier)
         logger.info("Loading %s (%s) on %s [%s]", tier, source, label, amp_dtype)
 
@@ -280,9 +334,22 @@ class GPUDepthEstimator:
             processor = AutoImageProcessor.from_pretrained(source, use_fast=True, **load_kwargs)
         except TypeError:
             processor = AutoImageProcessor.from_pretrained(source, **load_kwargs)
-        model = AutoModelForDepthEstimation.from_pretrained(source, **load_kwargs)
+        model_kwargs = dict(load_kwargs)
+        direct_amp = dev.startswith("cuda") and amp_dtype in (torch.float16, torch.bfloat16)
+        if direct_amp:
+            model_kwargs["low_cpu_mem_usage"] = True
+            try:
+                model = AutoModelForDepthEstimation.from_pretrained(
+                    source, dtype=amp_dtype, **model_kwargs
+                )
+            except TypeError:
+                model = AutoModelForDepthEstimation.from_pretrained(
+                    source, torch_dtype=amp_dtype, **model_kwargs
+                )
+        else:
+            model = AutoModelForDepthEstimation.from_pretrained(source, **model_kwargs)
         model.eval()
-        if dev.startswith("cuda") and amp_dtype in (torch.float16, torch.bfloat16):
+        if direct_amp:
             model.to(device=dev, dtype=amp_dtype)
         else:
             model.to(device=dev)
@@ -317,7 +384,15 @@ class GPUDepthEstimator:
 
             is_cuda = self._device.startswith("cuda")
             inputs = self._processor(images=pil_img, return_tensors="pt")
-            inputs = {k: v.to(self._device) for k, v in inputs.items()}
+            use_amp = bool(is_cuda and self._amp_dtype in (torch.float16, torch.bfloat16))
+            inputs = {
+                k: (
+                    v.to(device=self._device, dtype=self._amp_dtype)
+                    if use_amp and hasattr(v, "is_floating_point") and v.is_floating_point()
+                    else v.to(self._device)
+                )
+                for k, v in inputs.items()
+            }
 
             if is_cuda:
                 torch.cuda.synchronize()
@@ -375,6 +450,9 @@ class GPUDepthEstimator:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
             raw_np = resized.detach().cpu().numpy()
+            del inputs, outputs, predicted_depth, pred_f, resized
+            if is_cuda and is_depth_pro:
+                torch.cuda.empty_cache()
             if is_depth_pro:
                 # Clip extreme 0.5–99.5% disparity outliers without reversing near/far polarity
                 finite = raw_np[np.isfinite(raw_np)]

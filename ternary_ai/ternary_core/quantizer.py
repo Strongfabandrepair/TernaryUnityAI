@@ -88,22 +88,37 @@ def unpack_trits_5_per_byte(data: bytes | bytearray | memoryview, count: int) ->
 
 
 def _quantize_tile(tile: np.ndarray) -> tuple[np.ndarray, float, float]:
-    """Quantize one float32 tile using centered AbsMean balanced ternary quantization."""
+    """Quantize one float32 tile using centered AbsMean + Lloyd-Max balanced ternary refinement."""
     mean = float(np.mean(tile))
     centered = tile - mean
     abs_mean = float(np.mean(np.abs(centered)))
     if abs_mean < 1e-8:
         return np.zeros(tile.size, dtype=np.int8), 0.0, mean
 
+    c_flat = centered.reshape(-1)
     q = np.clip(np.round(centered / (abs_mean + 1e-8)), -1.0, 1.0).astype(np.int8)
     q_flat = q.reshape(-1)
-    c_flat = centered.reshape(-1)
     nz_energy = float(np.dot(q_flat.astype(np.float32), q_flat.astype(np.float32)))
     if nz_energy > 0.0:
         # Optimal least-squares tile reconstruction scale for the AbsMean ternary assignment
         scale = float(np.dot(c_flat, q_flat.astype(np.float32)) / nz_energy)
     else:
         scale = abs_mean
+
+    # 2 Lloyd-Max refinement steps optimizing thresholds (+-0.5 * scale) & least-squares scale
+    for _ in range(2):
+        if scale <= 1e-8:
+            break
+        half_t = 0.5 * abs(scale)
+        q_new = np.where(
+            c_flat > half_t, 1, np.where(c_flat < -half_t, -1, 0)
+        ).astype(np.int8)
+        nz_new = float(np.dot(q_new.astype(np.float32), q_new.astype(np.float32)))
+        if nz_new <= 0.0 or np.array_equal(q_new, q_flat):
+            break
+        q_flat = q_new
+        scale = float(np.dot(c_flat, q_flat.astype(np.float32)) / nz_new)
+
     return q_flat, scale, mean
 
 

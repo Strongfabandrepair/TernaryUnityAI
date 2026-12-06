@@ -1,0 +1,536 @@
+{
+  "iter": 1,
+  "timestamp": "2026-12-06T03:52:47.427589+00:00",
+  "tier": "high",
+  "mode": "portrait",
+  "fast_proxy": false,
+  "pre_health_version": "2.3.0",
+  "scenes": [
+    {
+      "scene_id": "studio_sculpture",
+      "job_id": "b695c850b58b",
+      "status": "completed",
+      "source_name": "studio_sculpture.png",
+      "quality": "high",
+      "scene_preset": "auto",
+      "detected_scene": "landscape",
+      "selected_engine": "moge2",
+      "execution_mode": "local_gpu",
+      "routing_reason": "Wide scene / landscape / architectural framing detected \u2014 prioritizing metric geometry & surface normals \u2192 Microsoft MoGe-2 (metric 3D + native surface normals + camera FOV) on cyberpowerpc",
+      "nodes_used": [
+        "cyberpowerpc"
+      ],
+      "server_total_ms": 10579.79,
+      "total_wall_ms": 10592.97,
+      "stage_ms": {
+        "depth_estimation": 4748.96,
+        "ternary_codec": 42.16,
+        "mesh_reconstruction": 1069.35
+      },
+      "vertex_count": 249676,
+      "face_count": 495945,
+      "culled_faces": 6193,
+      "fov_deg": 62.14,
+      "is_portrait_fixture": false,
+      "ternary_codec_psnr_db": 29.273,
+      "continuity": {
+        "total_vertices": 249676,
+        "total_faces": 495945,
+        "largest_component_ratio": 0.998957,
+        "edge_stretch_ratio": 0.000895,
+        "depth_jump_spikes": 0.0,
+        "normal_consistency": 0.999159,
+        "non_manifold_edge_rate": 0.0,
+        "bg_pullthrough_ratio": 0.0,
+        "hole_and_clip_rate": 0.05,
+        "fg_components": 2,
+        "is_portrait_or_isolated": false,
+        "parts": {
+          "foreground": {
+            "vertices": 53068,
+            "faces": 104519,
+            "components": 2,
+            "largest_component_ratio": 0.998957,
+            "edge_stretch_ratio": 0.004248,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.99847,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -0.4588,
+            "z_max": 0.1798,
+            "median_edge": 0.006355
+          },
+          "background": {
+            "vertices": 196608,
+            "faces": 391426,
+            "components": 1,
+            "largest_component_ratio": 1.0,
+            "edge_stretch_ratio": 0.0,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.999343,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -1.3277,
+            "z_max": -0.4788,
+            "median_edge": 0.010918
+          }
+        }
+      },
+      "depth_pbr": {
+        "normal_consistency": 0.999159,
+        "boundary_alignment_iou": 0.658873,
+        "unrecovered_ecc_errors": 0,
+        "codec_psnr_db": 25.763,
+        "codec_compression_ratio": 19.9988,
+        "ecc_compression_ratio": 15.876,
+        "ecc_single_errors_corrected": 32
+      },
+      "exports": {
+        "tested": 3,
+        "passed": 3,
+        "details": {
+          "glb": {
+            "ok": true,
+            "status": 200,
+            "bytes": 14495216,
+            "download_ms": 32.3
+          },
+          "obj": {
+            "ok": true,
+            "status": 200,
+            "bytes": 35986930,
+            "download_ms": 1515.4
+          },
+          "ply": {
+            "ok": true,
+            "status": 200,
+            "bytes": 13438470,
+            "download_ms": 207.7
+          }
+        }
+      }
+    },
+    {
+      "scene_id": "cyber_archway",
+      "job_id": "640711acc0d1",
+      "status": "completed",
+      "source_name": "cyber_archway.png",
+      "quality": "high",
+      "scene_preset": "auto",
+      "detected_scene": "landscape",
+      "selected_engine": "moge2",
+      "execution_mode": "local_gpu",
+      "routing_reason": "Wide scene / landscape / architectural framing detected \u2014 prioritizing metric geometry & surface normals \u2192 Microsoft MoGe-2 (metric 3D + native surface normals + camera FOV) on cyberpowerpc",
+      "nodes_used": [
+        "cyberpowerpc"
+      ],
+      "server_total_ms": 1392.29,
+      "total_wall_ms": 1404.34,
+      "stage_ms": {
+        "depth_estimation": 156.6,
+        "ternary_codec": 42.51,
+        "mesh_reconstruction": 971.77
+      },
+      "vertex_count": 250105,
+      "face_count": 496596,
+      "culled_faces": 5800,
+      "fov_deg": 75.23,
+      "is_portrait_fixture": false,
+      "ternary_codec_psnr_db": 32.533,
+      "continuity": {
+        "total_vertices": 250105,
+        "total_faces": 496596,
+        "largest_component_ratio": 1.000038,
+        "edge_stretch_ratio": 0.000703,
+        "depth_jump_spikes": 0.0,
+        "normal_consistency": 0.998933,
+        "non_manifold_edge_rate": 0.0,
+        "bg_pullthrough_ratio": 0.0,
+        "hole_and_clip_rate": 0.0,
+        "fg_components": 1,
+        "is_portrait_or_isolated": false,
+        "parts": {
+          "foreground": {
+            "vertices": 53497,
+            "faces": 105170,
+            "components": 1,
+            "largest_component_ratio": 1.000038,
+            "edge_stretch_ratio": 0.000523,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.998913,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -0.3068,
+            "z_max": 0.103,
+            "median_edge": 0.007272
+          },
+          "background": {
+            "vertices": 196608,
+            "faces": 391426,
+            "components": 1,
+            "largest_component_ratio": 1.0,
+            "edge_stretch_ratio": 0.000751,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.998938,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -0.7756,
+            "z_max": -0.3799,
+            "median_edge": 0.008743
+          }
+        }
+      },
+      "depth_pbr": {
+        "normal_consistency": 0.998933,
+        "boundary_alignment_iou": 0.661861,
+        "unrecovered_ecc_errors": 0,
+        "codec_psnr_db": 25.763,
+        "codec_compression_ratio": 19.9988,
+        "ecc_compression_ratio": 15.876,
+        "ecc_single_errors_corrected": 32
+      },
+      "exports": {
+        "tested": 3,
+        "passed": 3,
+        "details": {
+          "glb": {
+            "ok": true,
+            "status": 200,
+            "bytes": 14550692,
+            "download_ms": 28.7
+          },
+          "obj": {
+            "ok": true,
+            "status": 200,
+            "bytes": 36039669,
+            "download_ms": 1549.5
+          },
+          "ply": {
+            "ok": true,
+            "status": 200,
+            "bytes": 13458945,
+            "download_ms": 227.3
+          }
+        }
+      }
+    },
+    {
+      "scene_id": "mountain_vista",
+      "job_id": "59586ec4e9eb",
+      "status": "completed",
+      "source_name": "mountain_vista.png",
+      "quality": "high",
+      "scene_preset": "auto",
+      "detected_scene": "landscape",
+      "selected_engine": "moge2",
+      "execution_mode": "local_gpu",
+      "routing_reason": "Wide scene / landscape / architectural framing detected \u2014 prioritizing metric geometry & surface normals \u2192 Microsoft MoGe-2 (metric 3D + native surface normals + camera FOV) on cyberpowerpc",
+      "nodes_used": [
+        "cyberpowerpc"
+      ],
+      "server_total_ms": 1571.55,
+      "total_wall_ms": 1588.37,
+      "stage_ms": {
+        "depth_estimation": 153.91,
+        "ternary_codec": 44.07,
+        "mesh_reconstruction": 1151.28
+      },
+      "vertex_count": 253972,
+      "face_count": 503489,
+      "culled_faces": 1281,
+      "fov_deg": 76.87,
+      "is_portrait_fixture": false,
+      "ternary_codec_psnr_db": 44.228,
+      "continuity": {
+        "total_vertices": 253972,
+        "total_faces": 503489,
+        "largest_component_ratio": 1.000018,
+        "edge_stretch_ratio": 0.00229,
+        "depth_jump_spikes": 0.0,
+        "normal_consistency": 0.999212,
+        "non_manifold_edge_rate": 0.0,
+        "bg_pullthrough_ratio": 0.0,
+        "hole_and_clip_rate": 0.0,
+        "fg_components": 1,
+        "is_portrait_or_isolated": false,
+        "parts": {
+          "foreground": {
+            "vertices": 57364,
+            "faces": 112063,
+            "components": 1,
+            "largest_component_ratio": 1.000018,
+            "edge_stretch_ratio": 0.007746,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.997118,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -0.3886,
+            "z_max": 0.335,
+            "median_edge": 0.007986
+          },
+          "background": {
+            "vertices": 196608,
+            "faces": 391426,
+            "components": 1,
+            "largest_component_ratio": 1.0,
+            "edge_stretch_ratio": 0.000728,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.999811,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -1.213,
+            "z_max": -0.4086,
+            "median_edge": 0.014477
+          }
+        }
+      },
+      "depth_pbr": {
+        "normal_consistency": 0.999212,
+        "boundary_alignment_iou": 0.85,
+        "unrecovered_ecc_errors": 0,
+        "codec_psnr_db": 25.763,
+        "codec_compression_ratio": 19.9988,
+        "ecc_compression_ratio": 15.876,
+        "ecc_single_errors_corrected": 32
+      },
+      "exports": {
+        "tested": 3,
+        "passed": 3,
+        "details": {
+          "glb": {
+            "ok": true,
+            "status": 200,
+            "bytes": 15240076,
+            "download_ms": 35.4
+          },
+          "obj": {
+            "ok": true,
+            "status": 200,
+            "bytes": 36580648,
+            "download_ms": 1545.0
+          },
+          "ply": {
+            "ok": true,
+            "status": 200,
+            "bytes": 13656830,
+            "download_ms": 219.2
+          }
+        }
+      }
+    },
+    {
+      "scene_id": "20160707_185119 Copy.JPG",
+      "job_id": "b93a3f03146e",
+      "status": "completed",
+      "source_name": "20160707_185119 Copy.JPG",
+      "quality": "high",
+      "scene_preset": "portrait",
+      "detected_scene": "portrait",
+      "selected_engine": "depth_pro",
+      "execution_mode": "distributed_parallel",
+      "routing_reason": "User selected 'portrait' scene mode \u2192 Apple Depth Pro on cyberpowerpc RTX 5070 + parallel BiRefNet on microdesktop",
+      "nodes_used": [
+        "cyberpowerpc",
+        "microdesktop"
+      ],
+      "server_total_ms": 4485.77,
+      "total_wall_ms": 4520.77,
+      "stage_ms": {
+        "depth_estimation": 657.79,
+        "foreground_segmentation": 1233.97,
+        "ternary_codec": 84.94,
+        "mesh_reconstruction": 1705.94
+      },
+      "vertex_count": 242624,
+      "face_count": 481088,
+      "culled_faces": 9957,
+      "fov_deg": 46.5,
+      "is_portrait_fixture": true,
+      "ternary_codec_psnr_db": 29.888,
+      "continuity": {
+        "total_vertices": 242624,
+        "total_faces": 481088,
+        "largest_component_ratio": 1.000011,
+        "edge_stretch_ratio": 0.012896,
+        "depth_jump_spikes": 0.0,
+        "normal_consistency": 0.998563,
+        "non_manifold_edge_rate": 0.0,
+        "bg_pullthrough_ratio": 0.0,
+        "hole_and_clip_rate": 0.0,
+        "fg_components": 1,
+        "is_portrait_or_isolated": true,
+        "parts": {
+          "foreground": {
+            "vertices": 46016,
+            "faces": 89662,
+            "components": 1,
+            "largest_component_ratio": 1.000011,
+            "edge_stretch_ratio": 0.004138,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.996352,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -0.3503,
+            "z_max": 0.1285,
+            "median_edge": 0.003406
+          },
+          "background": {
+            "vertices": 196608,
+            "faces": 391426,
+            "components": 1,
+            "largest_component_ratio": 1.0,
+            "edge_stretch_ratio": 0.014902,
+            "depth_jump_spikes": 0.0,
+            "normal_consistency": 0.99907,
+            "non_manifold_edge_rate": 0.0,
+            "z_min": -1.4117,
+            "z_max": -0.3703,
+            "median_edge": 0.006033
+          }
+        }
+      },
+      "depth_pbr": {
+        "normal_consistency": 0.998563,
+        "boundary_alignment_iou": 0.744454,
+        "unrecovered_ecc_errors": 0,
+        "codec_psnr_db": 25.763,
+        "codec_compression_ratio": 19.9988,
+        "ecc_compression_ratio": 15.876,
+        "ecc_single_errors_corrected": 32
+      },
+      "exports": {
+        "tested": 3,
+        "passed": 3,
+        "details": {
+          "glb": {
+            "ok": true,
+            "status": 200,
+            "bytes": 16143808,
+            "download_ms": 37.3
+          },
+          "obj": {
+            "ok": true,
+            "status": 200,
+            "bytes": 34860994,
+            "download_ms": 1553.2
+          },
+          "ply": {
+            "ok": true,
+            "status": 200,
+            "bytes": 13047873,
+            "download_ms": 235.1
+          }
+        }
+      }
+    }
+  ],
+  "ternary_codec_check": {
+    "unrecovered_ecc_errors": 0,
+    "codec_psnr_db": 25.763,
+    "codec_compression_ratio": 19.9988,
+    "ecc_compression_ratio": 15.876,
+    "ecc_single_errors_corrected": 32
+  },
+  "efficiency": {
+    "nvml_available": true,
+    "vram_total_gb": 11.94,
+    "initial_vram_gb": 3.839,
+    "peak_vram_gb": 11.03,
+    "vram_headroom_mb": 932.0,
+    "server_vram_peak_delta_mb": 7363.4,
+    "proxy_run_ms": 961.9,
+    "high_avg_wall_ms": 4526.61
+  },
+  "routing_telemetry_ui": {
+    "policies": {
+      "auto": {
+        "passed": true,
+        "execution_mode": "edge_offload",
+        "nodes_used": [
+          "microdesktop",
+          "cyberpowerpc"
+        ],
+        "depth_backend": "edge:DmlExecutionProvider",
+        "depth_model": "onnx-community/depth-anything-v2-base/onnx/model_fp16.onnx",
+        "wall_ms": 961.9
+      },
+      "prefer_edge": {
+        "passed": true,
+        "execution_mode": "edge_offload",
+        "nodes_used": [
+          "microdesktop",
+          "cyberpowerpc"
+        ],
+        "depth_backend": "edge:DmlExecutionProvider",
+        "depth_model": "onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
+        "wall_ms": 647.8
+      },
+      "local_gpu": {
+        "passed": true,
+        "execution_mode": "local_gpu",
+        "nodes_used": [
+          "cyberpowerpc"
+        ],
+        "depth_backend": "pytorch-cuda",
+        "depth_model": "depth-anything/Depth-Anything-V2-Small-hf",
+        "wall_ms": 1452.3
+      },
+      "local_cpu": {
+        "passed": true,
+        "execution_mode": "local_cpu",
+        "nodes_used": [
+          "cyberpowerpc"
+        ],
+        "depth_backend": "onnx-cpu",
+        "depth_model": "onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
+        "wall_ms": 1069.1
+      }
+    },
+    "telemetry": {
+      "pre_edge_jobs_completed": 15,
+      "edge_jobs_completed": 18,
+      "edge_jobs_delta": 3,
+      "edge_avg_inference_ms": 203.34,
+      "edge_rtt_ms": 88.28,
+      "edge_npu_profile": "fp16_dml",
+      "edge_active_onnx_provider": "DmlExecutionProvider",
+      "edge_jobs_incremented": true,
+      "routing_reason_consistent": true,
+      "edge_metrics_populated": true
+    },
+    "exports": {
+      "tested": 12,
+      "passed": 12
+    },
+    "ui": {
+      "assets_200": {
+        "/": true,
+        "/static/app.js": true,
+        "/static/styles.css": true,
+        "/static/settings-guide.js": true,
+        "/static/snip-tool.js": true
+      },
+      "js_syntax_ok": true,
+      "pkg_version": "2.3.0",
+      "version_consistent_in_html": true,
+      "has_microdesktop_beelink_naming": true,
+      "has_3d_loader": true,
+      "has_preset_badge": true,
+      "has_scene_mode": true,
+      "score_15": 15.0
+    }
+  },
+  "scores": {
+    "continuity": 95.49,
+    "depth_pbr": 93.56,
+    "latency_vram": 69.14,
+    "routing_ui": 100.0,
+    "composite": 89.32,
+    "aggregates": {
+      "weighted_lcr": 0.9998,
+      "weighted_edge_stretch_ratio": 0.00594,
+      "weighted_depth_jump_spikes": 0.0,
+      "weighted_hole_and_clip_rate": 0.01,
+      "avg_normal_consistency": 0.999,
+      "avg_boundary_alignment_iou": 0.7288,
+      "real_avg_codec_psnr_db": 33.98,
+      "avg_high_wall_ms": 4526.6,
+      "proxy_run_ms": 961.9,
+      "peak_vram_gb": 11.03,
+      "vram_headroom_mb": 932.0
+    }
+  }
+}

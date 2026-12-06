@@ -8,7 +8,7 @@
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX%20Runtime-VitisAI%20%7C%20DirectML-005CED?style=for-the-badge&logo=onnx&logoColor=white" alt="ONNX Runtime" /></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-Web%20Studio%20%26%20WS-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
   <a href="UnityProject/README.md"><img src="https://img.shields.io/badge/Unity%20URP-2022.3%20LTS%20%7C%20Unity%206%20%7C%20Quest%203-000000?style=for-the-badge&logo=unity&logoColor=white" alt="Unity URP Quest 3" /></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/Tests-82%2F82%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 82/82 Passed" /></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/Tests-89%2F89%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 89/89 Passed" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-D8A456?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -70,7 +70,7 @@ Read the full deep dive in **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 
 ## Verified Hardware & End-to-End Benchmarks
 
-All numbers below were measured live on **1024×768** scenes across `cyberpowerpc` (Intel Core i9-14900F + NVIDIA RTX 5070 12 GB, PyTorch `2.11.0+cu128` `sm_120`) and `microdesktop` (Beelink SER9 AMD Ryzen AI 9 HX 370, `onnxruntime-directml`, port `8091`), with **67/67 pytest unit, integration, fresh-install fallback, and E2E tests passing**:
+All numbers below were measured live on **1024×768** scenes across `cyberpowerpc` (Intel Core i9-14900F + NVIDIA RTX 5070 12 GB, PyTorch `2.11.0+cu128` `sm_120`) and `microdesktop` (Beelink SER9 AMD Ryzen AI 9 HX 370, `onnxruntime-directml`, port `8091`), with **89/89 pytest unit, integration, regression, fresh-install fallback, and E2E tests passing**:
 
 | Workload / Stage | Execution Node & Provider | Warm Latency | Measured Output / Notes |
 | :--- | :--- | ---: | :--- |
@@ -85,11 +85,26 @@ All numbers below were measured live on **1024×768** scenes across `cyberpowerp
 | **TernaryCore 5-Trit/Byte Depth Codec** | `cyberpowerpc` (`1024×768` depth: `3.15 MB → 157 KB`) | **24.0–26.1 ms** | **19.9999× compression** (`30.18–44.97 dB` PSNR); 256×256 bench: `2.25 ms`, `19.9988×`, `31.23 dB` |
 | **TernaryCore ALU / VM / SECDED ECC** | `cyberpowerpc` i9-14900F (`ternary-ai benchmark`) | **0.62 ms** (`fib(20)`) | **85,580 ALU ops/s**, **273,773 VM cycles/s** (`fib(20)=6765`), **100% single-trit GF(3) SECDED fix** (`0.047 ms`) |
 
+### Closed-Loop Quality, Continuity & Performance Optimization (`iter_000` → `iter_002`)
+
+Measured across all 3 showcase scenes (`studio_sculpture`, `cyber_archway`, `mountain_vista`) plus a 12.2 MP (`3024×4032`) portrait fixture at `high` tier using `scripts/bench_loop.py` and `scripts/mesh_metrics.py`:
+
+| Iteration | Continuity (30%) | Depth / PBR / Ternary (25%) | Latency & VRAM (25%) | Routing, Telemetry & UI (20%) | **Composite (0–100)** | Peak VRAM / Headroom |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| **`iter_000` (Baseline)** | 0.00 | 9.69 | 75.66 | 63.00 | **33.94** | `11.514 GB` / `436.7 MB` free *(stale 9.98 GB server footprint caused live `high` / `local_gpu` OOMs; portrait `78,561 ms`, `LCR 0.8446`, `bg_pullthrough 0.0847`)* |
+| **`iter_001` (VRAM Lifecycle + Continuity)** | 95.49 | 93.56 | 69.14 | 100.00 | **89.32** | `11.030 GB` / `932.0 MB` free *(all 4 `high` scenes & `4/4` routing policies pass; `avg_high_wall 4,526.6 ms`, `proxy 961.9 ms`, portrait `4,520.8 ms`)* |
+| **`iter_002` (CPU-RAM Swap + Bowtie & Slope Fix)** | **96.74** | **93.56** | **80.70** | **100.00** | **92.59** | **`9.679 GB` / `2,315.4 MB` free** *(`weighted_lcr = 1.0000`, `hole_and_clip = 0.0000`, `spikes = 0.0000`, `avg_high_wall = 4,017.1 ms`, portrait `6,730.6 ms`)* |
+
+Key v2.3.2 optimization fixes included in **`92.59 / 100`**:
+* **VRAM Lifecycle & CPU-RAM Swap**: `PYTORCH_CUDA_ALLOC_CONF` (`max_split_size_mb:64,garbage_collection_threshold:0.55`), direct BF16/FP16 Hugging Face weight loading (`low_cpu_mem_usage=True`), CPU-RAM offload caching (`offload_to_cpu()`) on `GPUDepthEstimator` & `MoGe2Estimator`, zero-idle-VRAM `Big-LaMa`, quality-adaptive resolution capping (`768` / `1024` / `1536`), and automatic OOM cache eviction + retry.
+* **Geometry Continuity**: Face-edge connected-component shard pruning (`_prune_disconnected_mesh_shards`) to eliminate single-vertex bowtie fragments, primary-subject corner-island filtering, rim sliver culling, dilated-halo + post-Taubin Layer A clearance, and Layer A world-Z slope clamping.
+* **Ternary Codec & Telemetry**: 2-step Lloyd-Max threshold & scale refinement in `quantizer.py` (preserving 20× packing & 0 unrecovered GF(3) SECDED errors), `npu_profile` & remote job sync in `NodeRegistry`, truthful `routing_reason` reporting in `scene_router.py`, and free VRAM headroom indicators in the Studio UI.
+
 ---
 
 ## v2.1 – v2.3 Spatial Reconstruction, Multi-Model SOTA Router & Studio Upgrades
 
-All major pipeline, multi-model routing, UI, and edge-service upgrades are verified end-to-end (**82/82 pytest passing**):
+All major pipeline, multi-model routing, UI, and edge-service upgrades are verified end-to-end (**89/89 pytest passing**):
 
 0. **Task-Aware Multi-Model SOTA Router & Edge-First Multitasking Offload (`scene_router.py`, `moge_gpu.py`, `gen3d_gpu.py`, `depth_gpu.py`, `edge_server.py`)**:
    - **Portraits / Ultra** → **Apple Depth Pro (`apple/DepthPro-hf`)** on RTX 5070 (`use_fast=True` `DepthProImageProcessorFast`, 1536×1536 metric depth + auto camera FOV) + parallel **`BiRefNet ONNX FP16`** matting on `microdesktop`.
@@ -117,7 +132,7 @@ Because TernaryUnityAI reconstructs 3D geometry from a **single monocular 2D pho
 | **Cluttered High-Angle Outdoor Scenes & Fine Transparency** | Semi-transparent glass, chain-link fences, backlit wispy hair, or tightly overlapping limbs/furniture at extreme `±75°–90°` grazing silhouettes can still show minor monocular depth roll-off. | Use the **Snipping Tool** (`+ Keep Item` / `− Cut Out`) with **Isolated 3D Prop** + **Full 360°** for the cleanest standalone 360° orbit on busy photographs. |
 | **Planar Background Layer (Layer A)** | Full-scene Two-Layer LDM models the background sheet using 1–2 GPU RANSAC planes; multi-object outdoor terrain left outside the foreground mask flattens toward the dominant ground/wall plane. | Snip additional foreground/mid-ground objects into Layer B with **Keep Item**, or switch to **Isolated 3D Prop** when only the subject is needed. |
 | **Native AMD XDNA 2 NPU Runtime** | On `microdesktop` (Beelink SER9), the edge worker runs out of the box on the Radeon 890M iGPU via `DmlExecutionProvider` (`~68 ms`) until AMD's proprietary Ryzen AI VitisAI wheel & `.xclbin` firmware are installed. | `VitisAIExecutionProvider` is wired first in the provider cascade and activates automatically when the Ryzen AI runtime is present. |
-| **Cold Start & 512-Grid 3-Format Export** | First run loads `Depth-Anything-V2-Large`, `RMBG-1.4`, and `Big-LaMa` weights into VRAM (~5–8 s cold); 512-grid ASCII `.obj`/`.ply` writing adds ~1–2 s compared to `.glb`-only exports (`~613–980 ms` warm). | Keep Web Studio running for warm VRAM caching, and export `glb`-only via API/CLI when streaming real-time into Unity / Quest 3. |
+| **Cold Start & Model Switching** | First cold load of `Depth Pro` / `MoGe-2` / `Big-LaMa` takes ~4–10 s from disk; subsequent switches swap between RTX 5070 VRAM and CPU RAM in ~110–465 ms (`~9.68 GB` peak / `~2.3 GB` VRAM headroom on 12 GB GPUs). Writing optional ASCII `.obj`/`.ply` adds ~1–1.8 s on 512-grid meshes; interactive Studio renders `.glb` eagerly and converts `.obj`/`.ply` lazily on download. | Keep Web Studio running for warm CPU-RAM / VRAM caching, and request `glb`-only when streaming interactively into Unity / Quest 3. |
 
 ---
 
@@ -163,6 +178,11 @@ Verify the full two-node cluster and RTX 5070 `sm_120` CUDA kernels:
 
 # Run Balanced Ternary ALU / VM / SECDED ECC / 5-Trit Codec benchmark
 .\.venv\Scripts\python.exe -m ternary_ai benchmark
+
+# Run closed-loop continuity, VRAM, routing, and UI benchmark harness
+.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 2 --fast-proxy --out reports/proxy_check.json
+.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 2 --tier high --mode portrait --scenes all --out reports/iter_002.json
+.\.venv\Scripts\python.exe scripts/mesh_metrics.py --baseline reports/iter_000.json --candidate reports/iter_002.json
 ```
 
 ### 4. Unity URP & Meta Quest 3
@@ -199,12 +219,14 @@ TernaryUnityAI/
 │   ├── cli.py               # `ternary-ai` CLI (serve, edge, reconstruct, batch, doctor, download-models, quantize-npu, benchmark)
 │   └── config.py            # Pydantic Settings (`TERNARY_*` env vars + YAML cluster config)
 ├── UnityProject/            # Unity 2022.3 LTS / Unity 6 URP + Meta Quest 3 OpenXR/XR Hands + glTFast client
+├── scripts/                 # Closed-loop benchmark & continuity scoring (`bench_loop.py`, `mesh_metrics.py`)
+├── reports/                 # Saved iteration scorecards (`iter_000.json` -> `iter_002.json`)
 ├── deployment/              # PowerShell installers for cyberpowerpc, microdesktop, NSSM edge service, and SSH remote deploy
 ├── config/                  # `cluster.example.yaml` (copy to gitignored `cluster.yaml`)
 ├── examples/sample_scenes/  # Built-in 1024x768 showcase scenes (studio_sculpture, cyber_archway, mountain_vista)
 ├── assets/branding/         # Vector logo, icon suite, hero banner, and architecture diagram
 ├── docs/                    # Architecture, Installation, Usage, and API Reference guides
-└── tests/                   # Pytest suites (TernaryCore, AI Pipeline, v2.1/v2.2 360° & Discontinuity, Snip Selector, Distributed Server)
+└── tests/                   # Pytest suites (TernaryCore, AI Pipeline, v2.1–v2.3 Optimization Regressions, Snip Selector, Distributed Server)
 ```
 
 ---

@@ -17,9 +17,9 @@ Then open **`http://localhost:8080`** (or `http://cyberpowerpc:8080` from any ma
 ### Dashboard Capabilities
 
 * **Live Cluster Topology Bar**: Displays real-time hardware telemetry over `/ws/telemetry` (2-second push):
-  * **`cyberpowerpc` (Primary)**: RTX 5070 VRAM usage, GPU utilization & temperature, CPU/RAM meters.
+  * **`cyberpowerpc` (Primary)**: RTX 5070 VRAM usage + live free headroom indicator, GPU utilization & temperature, CPU/RAM meters.
   * **LAN / Tailscale RPC Link**: Active circuit-breaker badge (`HEALTHY` / `OPEN` / `HALF_OPEN`), measured RTT (ms), active endpoint, and a **Probe Nodes** button (`POST /api/v1/nodes/probe`).
-  * **`microdesktop` (Edge NPU)**: Active ONNX Execution Provider (`VitisAI` / `DirectML` / `CPU`), CPU %, and 16 GB RAM meter.
+  * **`microdesktop` (Beelink SER9 Edge NPU)**: Active ONNX Execution Provider + NPU profile (`Dml · fp16_dml` / `VitisAI` / `CPU`), synced offloaded job count & latency badge, CPU %, and 16 GB RAM meter.
 * **Input Scene & One-Click Built-In Samples**:
   * Drag-and-drop any local `PNG`, `JPG`, or `WebP` image—or click one of the three bundled 1024×768 showcase scenes (`studio_sculpture`, `cyber_archway`, `mountain_vista`) to reconstruct immediately with zero prep.
 * **Plain-English UX, Quick Presets & Settings Guide**:
@@ -143,6 +143,19 @@ Registered model keys (`ternary_ai/ai/models.py`):
 ternary-ai benchmark
 ```
 Executes `TernaryALU` throughput, `TernaryECCMemory` SECDED single-trit correction & double-trit detection verification, `TernaryVM` `fibonacci(20)` (`6765` in 169 cycles), and 5-trit/byte depth codec compression/PSNR measurement.
+
+### Closed-Loop Benchmark & Continuity Scoring Harness (`scripts/bench_loop.py`, `scripts/mesh_metrics.py`)
+Evaluate mesh continuity (`largest_component_ratio`, `edge_stretch_ratio`, `depth_jump_spikes`, `bg_pullthrough_ratio`, `hole_and_clip_rate`), depth/normal/ternary codec fidelity, peak NVML VRAM headroom, routing policy determinism, export reliability, and Studio UI checks end-to-end against a running server (`http://127.0.0.1:8080`):
+```powershell
+# Fast inner-loop proxy pass (sample + 1024px portrait proxy)
+.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 2 --fast-proxy --out reports/proxy_002.json
+
+# Full high-tier verification across all sample scenes + portrait fixture
+.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 2 --tier high --mode portrait --scenes all --out reports/iter_002.json
+
+# Compare score deltas between iterations
+.\.venv\Scripts\python.exe scripts/mesh_metrics.py --baseline reports/iter_000.json --candidate reports/iter_002.json
+```
 
 ---
 

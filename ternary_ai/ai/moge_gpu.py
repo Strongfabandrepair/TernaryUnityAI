@@ -7,6 +7,7 @@ single forward pass on CUDA (RTX 5070 BF16/FP16) or CPU fallback.
 
 from __future__ import annotations
 
+import gc
 import logging
 import math
 import threading
@@ -65,9 +66,13 @@ class MoGe2Estimator:
         self._model: Any = None
         self._device: str | None = None
         self._device_label: str | None = None
+        self._on_cpu: bool = False
 
     def _ensure_loaded(self) -> None:
         if self._model is not None:
+            if self._on_cpu and self._device:
+                self._model.to(self._device)
+                self._on_cpu = False
             return
         import torch
         from moge.model.v2 import MoGeModel
@@ -85,11 +90,27 @@ class MoGe2Estimator:
         else:
             self._device_label = "cpu"
 
+        source = self.model_id
+        try:
+            from pathlib import Path
+            from huggingface_hub import snapshot_download
+
+            snap_dir = snapshot_download(self.model_id, local_files_only=True)
+            pt_file = Path(snap_dir) / "model.pt"
+            if pt_file.is_file():
+                source = str(pt_file)
+        except Exception:
+            source = self.model_id
+
         logger.info("Loading Microsoft MoGe-2 '%s' on %s", self.model_id, self._device_label)
-        model = MoGeModel.from_pretrained(self.model_id)
+        try:
+            model = MoGeModel.from_pretrained(source)
+        except Exception:
+            model = MoGeModel.from_pretrained(self.model_id)
         model.to(dev)
         model.eval()
         self._model = model
+        self._on_cpu = False
 
     def estimate(
         self,
@@ -186,6 +207,7 @@ class MoGe2Estimator:
                     est_fov_deg = None
 
             backend = "moge2-cuda" if is_cuda else "moge2-cpu"
+            del tensor, output
             return MoGe2Result(
                 depth=depth_np,
                 inference_ms=round(elapsed_ms, 2),
@@ -198,10 +220,26 @@ class MoGe2Estimator:
                 mask=mask_np,
             )
 
+    def offload_to_cpu(self) -> None:
+        """Move MoGe-2 weights to CPU RAM so CUDA VRAM clears with fast PCIe reload."""
+        with self._lock:
+            if self._model is not None and not self._on_cpu:
+                self._model.to("cpu")
+                self._on_cpu = True
+                try:
+                    import torch
+
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception:
+                    pass
+
     def unload(self) -> None:
         """Release model weights and reclaim CUDA VRAM."""
         with self._lock:
             self._model = None
+            self._on_cpu = False
+            gc.collect()
             try:
                 import torch
 

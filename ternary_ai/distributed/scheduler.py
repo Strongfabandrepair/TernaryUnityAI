@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gc
 import io
 import time
 import uuid
@@ -20,7 +21,7 @@ from typing import Any
 
 import httpx
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .registry import NodeRegistry
 from .schemas import (
@@ -36,9 +37,42 @@ from .schemas import (
 
 
 def decode_image_bytes(image_bytes: bytes) -> np.ndarray:
-    """Decode raw PNG/JPEG/WebP bytes into an HxWx3 uint8 RGB NumPy array."""
+    """Decode raw PNG/JPEG/WebP bytes into an EXIF-oriented HxWx3 uint8 RGB NumPy array."""
     with Image.open(io.BytesIO(image_bytes)) as img:
-        return np.asarray(img.convert("RGB"), dtype=np.uint8)
+        oriented = ImageOps.exif_transpose(img)
+        return np.asarray(oriented.convert("RGB"), dtype=np.uint8)
+
+
+_QUALITY_MAX_EDGE: dict[str, int] = {
+    "fast": 768,
+    "balanced": 1024,
+    "high": 1536,
+    "ultra": 1536,
+}
+
+
+def _cap_working_rgb(rgb: np.ndarray, quality: str) -> tuple[np.ndarray, bytes | None]:
+    """Cap excessively large inputs to quality-appropriate working resolution.
+
+    Reduces 12 MP uploads (~3024x4032) down to max 1536px before depth, matting,
+    LAN RPC upload, and PBR map generation while preserving aspect ratio.
+    Returns ``(working_rgb, reencoded_jpeg_bytes_or_None)``.
+    """
+    h, w = rgb.shape[:2]
+    cap = _QUALITY_MAX_EDGE.get(str(quality).lower(), 1024)
+    longest = max(h, w)
+    if longest <= cap:
+        return rgb, None
+
+    scale = float(cap) / float(longest)
+    new_w = max(32, int(round(w * scale)))
+    new_h = max(32, int(round(h * scale)))
+    resized_pil = Image.fromarray(rgb, mode="RGB").resize(
+        (new_w, new_h), Image.Resampling.LANCZOS
+    )
+    buf = io.BytesIO()
+    resized_pil.save(buf, format="JPEG", quality=92)
+    return np.asarray(resized_pil, dtype=np.uint8), buf.getvalue()
 
 
 def _encode_png_bytes(rgb: np.ndarray) -> bytes:
@@ -258,6 +292,96 @@ class DistributedScheduler:
             self._gen3d = Hunyuan3DGenerator()
         return self._gen3d
 
+    def _free_other_gpu_models(self, keep: str) -> None:
+        """Offload inactive CUDA pipelines to CPU RAM so RTX 5070 stays well below VRAM ceiling."""
+        if keep != "gpu_depth" and self._gpu_depth is not None and not self._gpu_depth_injected:
+            if hasattr(self._gpu_depth, "offload_to_cpu"):
+                self._gpu_depth.offload_to_cpu()
+            elif hasattr(self._gpu_depth, "unload"):
+                self._gpu_depth.unload()
+        if keep != "moge2" and self._moge2 is not None:
+            if hasattr(self._moge2, "offload_to_cpu"):
+                self._moge2.offload_to_cpu()
+            elif hasattr(self._moge2, "unload"):
+                self._moge2.unload()
+        if keep != "gen3d" and self._gen3d is not None and hasattr(self._gen3d, "unload"):
+            self._gen3d.unload()
+
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                free_bytes, _ = torch.cuda.mem_get_info()
+                if keep == "gpu_depth" or free_bytes < 3072 * 1024 * 1024:
+                    if (
+                        keep != "segmenter"
+                        and self._segmenter is not None
+                        and hasattr(self._segmenter, "unload")
+                    ):
+                        self._segmenter.unload()
+                    from ternary_ai.ai.mesh_builder import release_lama_cache
+
+                    release_lama_cache()
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+        gc.collect()
+
+    def _release_all_gpu_caches(self) -> None:
+        """Emergency OOM recovery: evict all cached CUDA models and run empty_cache."""
+        if self._gpu_depth is not None and not self._gpu_depth_injected and hasattr(self._gpu_depth, "unload"):
+            self._gpu_depth.unload()
+        if self._moge2 is not None and hasattr(self._moge2, "unload"):
+            self._moge2.unload()
+        if self._gen3d is not None and hasattr(self._gen3d, "unload"):
+            self._gen3d.unload()
+        if self._segmenter is not None and hasattr(self._segmenter, "unload"):
+            self._segmenter.unload()
+        try:
+            from ternary_ai.ai.mesh_builder import release_lama_cache
+
+            release_lama_cache()
+        except Exception:
+            pass
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+    def _post_job_vram_hygiene(self) -> None:
+        """Release transient CUDA cache and offload heavy models when headroom drops."""
+        try:
+            import torch
+
+            if not torch.cuda.is_available():
+                return
+            torch.cuda.empty_cache()
+            free_bytes, _ = torch.cuda.mem_get_info()
+            if free_bytes < 4500 * 1024 * 1024:
+                if (
+                    self._gpu_depth is not None
+                    and not self._gpu_depth_injected
+                    and hasattr(self._gpu_depth, "offload_to_cpu")
+                ):
+                    self._gpu_depth.offload_to_cpu()
+                if self._moge2 is not None and hasattr(self._moge2, "offload_to_cpu"):
+                    self._moge2.offload_to_cpu()
+            free_bytes, _ = torch.cuda.mem_get_info()
+            if free_bytes < 3584 * 1024 * 1024:
+                from ternary_ai.ai.mesh_builder import release_lama_cache
+
+                release_lama_cache()
+                if self._segmenter is not None and hasattr(self._segmenter, "unload"):
+                    self._segmenter.unload()
+                gc.collect()
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
     async def _run_moge2_depth(
         self, rgb: np.ndarray
     ) -> tuple[np.ndarray, float, str, str]:
@@ -265,9 +389,18 @@ class DistributedScheduler:
         await self.registry.set_node_activity(primary_id, "MoGe-2 Metric 3D (CUDA)")
         try:
             async with self._gpu_lock:
+                await asyncio.to_thread(self._free_other_gpu_models, "moge2")
                 t0 = time.perf_counter()
                 estimator = await asyncio.to_thread(self._get_moge2_estimator)
-                result = await asyncio.to_thread(estimator.estimate, rgb)
+                try:
+                    result = await asyncio.to_thread(estimator.estimate, rgb)
+                except Exception as exc:
+                    if "out of memory" in str(exc).lower():
+                        await asyncio.to_thread(self._release_all_gpu_caches)
+                        estimator = await asyncio.to_thread(self._get_moge2_estimator)
+                        result = await asyncio.to_thread(estimator.estimate, rgb)
+                    else:
+                        raise
                 elapsed = (time.perf_counter() - t0) * 1000.0
             self._last_estimated_fov_deg = getattr(result, "fov_deg", None)
             depth, ms, backend, model_id = _normalize_depth_output(
@@ -291,16 +424,32 @@ class DistributedScheduler:
         await self.registry.set_node_activity(primary_id, "Hunyuan3D-2mini 360° (CUDA)")
         try:
             async with self._gpu_lock:
+                await asyncio.to_thread(self._free_other_gpu_models, "gen3d")
                 gen = await asyncio.to_thread(self._get_gen3d_generator)
-                return await asyncio.to_thread(
-                    gen.generate,
-                    rgb,
-                    alpha_mask=alpha_mask,
-                    output_dir=job_dir,
-                    job_id=job_id,
-                    quality=quality,
-                    export_formats=export_formats,
-                )
+                try:
+                    return await asyncio.to_thread(
+                        gen.generate,
+                        rgb,
+                        alpha_mask=alpha_mask,
+                        output_dir=job_dir,
+                        job_id=job_id,
+                        quality=quality,
+                        export_formats=export_formats,
+                    )
+                except Exception as exc:
+                    if "out of memory" in str(exc).lower():
+                        await asyncio.to_thread(self._release_all_gpu_caches)
+                        gen = await asyncio.to_thread(self._get_gen3d_generator)
+                        return await asyncio.to_thread(
+                            gen.generate,
+                            rgb,
+                            alpha_mask=alpha_mask,
+                            output_dir=job_dir,
+                            job_id=job_id,
+                            quality=quality,
+                            export_formats=export_formats,
+                        )
+                    raise
         finally:
             await self.registry.set_node_activity(primary_id, None)
 
@@ -327,15 +476,35 @@ class DistributedScheduler:
         await self.registry.set_node_activity(primary_id, task_label)
         try:
             async with self._gpu_lock:
+                await asyncio.to_thread(self._free_other_gpu_models, "gpu_depth")
                 t0 = time.perf_counter()
                 estimator = await asyncio.to_thread(self._get_gpu_estimator)
                 try:
-                    result = await asyncio.to_thread(
-                        estimator.estimate, rgb, quality=quality
-                    )
-                except TypeError:
-                    result = await asyncio.to_thread(estimator.estimate, rgb)
+                    try:
+                        result = await asyncio.to_thread(
+                            estimator.estimate, rgb, quality=quality
+                        )
+                    except TypeError:
+                        result = await asyncio.to_thread(estimator.estimate, rgb)
+                except Exception as exc:
+                    if "out of memory" in str(exc).lower():
+                        await asyncio.to_thread(self._release_all_gpu_caches)
+                        estimator = await asyncio.to_thread(self._get_gpu_estimator)
+                        try:
+                            result = await asyncio.to_thread(
+                                estimator.estimate, rgb, quality=quality
+                            )
+                        except TypeError:
+                            result = await asyncio.to_thread(estimator.estimate, rgb)
+                    else:
+                        raise
                 elapsed = (time.perf_counter() - t0) * 1000.0
+                if (
+                    str(quality).lower() == "ultra"
+                    and not self._gpu_depth_injected
+                    and hasattr(estimator, "offload_to_cpu")
+                ):
+                    await asyncio.to_thread(estimator.offload_to_cpu)
             self._last_estimated_fov_deg = getattr(result, "fov_deg", None)
             depth, ms, backend, model_id = _normalize_depth_output(
                 result, "pytorch-cuda", f"depth-v2-{quality}-hf"
@@ -548,6 +717,8 @@ class DistributedScheduler:
 
         try:
             rgb = await asyncio.to_thread(decode_image_bytes, image_bytes)
+            rgb, capped_bytes = await asyncio.to_thread(_cap_working_rgb, rgb, req.quality)
+            edge_image_bytes = capped_bytes if capped_bytes is not None else image_bytes
             edge_ready = self.registry.is_edge_healthy()
             primary_id = self.registry.primary_node_id
             edge_id = self.registry.edge_node_id
@@ -604,7 +775,7 @@ class DistributedScheduler:
                     # Step 1: Isolate subject with microdesktop BiRefNet (or local fallback)
                     if edge_ready and policy == "auto":
                         try:
-                            e_mask, s_ms, seg_backend = await self._run_edge_segment(image_bytes)
+                            e_mask, s_ms, seg_backend = await self._run_edge_segment(edge_image_bytes)
                             nodes_used.append(edge_id)
                             stages.append(
                                 StageExecution(
@@ -811,12 +982,12 @@ class DistributedScheduler:
                         if want_edge_seg:
                             (depth_out, seg_out) = await asyncio.gather(
                                 self._run_edge_depth(
-                                    image_bytes,
+                                    edge_image_bytes,
                                     quality=req.quality,
                                     ternary_compress=req.ternary_compress,
                                     ternary_ecc=req.ternary_ecc,
                                 ),
-                                self._run_edge_segment(image_bytes),
+                                self._run_edge_segment(edge_image_bytes),
                             )
                             depth, d_ms, d_backend, d_model, codec_stats = depth_out
                             e_mask, s_ms, seg_backend = seg_out
@@ -853,7 +1024,7 @@ class DistributedScheduler:
                         else:
                             depth, d_ms, d_backend, d_model, codec_stats = (
                                 await self._run_edge_depth(
-                                    image_bytes,
+                                    edge_image_bytes,
                                     quality=req.quality,
                                     ternary_compress=req.ternary_compress,
                                     ternary_ecc=req.ternary_ecc,
@@ -940,7 +1111,8 @@ class DistributedScheduler:
                 want_parallel_edge_seg = bool(
                     edge_ready
                     and (
-                        req.isolate_foreground
+                        detected_scene == "portrait"
+                        or req.isolate_foreground
                         or req.full_360
                         or bool(req.snip_regions)
                         or self._gpu_depth_injected
@@ -951,7 +1123,7 @@ class DistributedScheduler:
 
                     async def _edge_assist() -> tuple[np.ndarray, float, str] | None:
                         try:
-                            return await self._run_edge_segment(image_bytes)
+                            return await self._run_edge_segment(edge_image_bytes)
                         except Exception:
                             return None
 
@@ -1328,6 +1500,10 @@ class DistributedScheduler:
 
         finally:
             self.active_jobs = max(0, self.active_jobs - 1)
+            try:
+                await asyncio.to_thread(self._post_job_vram_hygiene)
+            except Exception:
+                pass
 
     async def preview_snip(
         self,

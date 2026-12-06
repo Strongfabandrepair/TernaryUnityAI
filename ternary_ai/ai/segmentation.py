@@ -8,6 +8,7 @@ both edge (``microdesktop``) and workstation (``cyberpowerpc``) nodes.
 
 from __future__ import annotations
 
+import gc
 import logging
 import threading
 import time
@@ -248,14 +249,22 @@ class ForegroundSegmenter:
         inp = F.interpolate(inp, size=(1024, 1024), mode="bilinear", align_corners=False)
         inp = (inp - 0.5) / 1.0
 
+        use_amp = bool(torch.cuda.is_available())
+        amp_dtype = torch.bfloat16 if (use_amp and getattr(torch.cuda, "is_bf16_supported", lambda: False)()) else torch.float16
         with torch.inference_mode():
-            out = self._rmbg_model(inp)
+            if use_amp:
+                with torch.amp.autocast("cuda", dtype=amp_dtype):
+                    out = self._rmbg_model(inp)
+            else:
+                out = self._rmbg_model(inp)
             logits = out[0][0]
             pred = F.interpolate(logits.float(), size=(orig_h, orig_w), mode="bilinear", align_corners=False).squeeze()
             p_min = pred.min()
             p_max = pred.max()
             alpha = ((pred - p_min) / (p_max - p_min + 1e-6)).clamp(0.0, 1.0)
-        return np.ascontiguousarray(alpha.detach().cpu().numpy(), dtype=np.float32)
+        alpha_np = np.ascontiguousarray(alpha.detach().cpu().numpy(), dtype=np.float32)
+        del inp, out, logits, pred, alpha
+        return alpha_np
 
     def _try_load_onnx(self) -> bool:
         if not self.use_onnx:
@@ -379,6 +388,21 @@ class ForegroundSegmenter:
         alpha, backend = _compute_saliency_fallback(rgb, depth=depth)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         return alpha, round(elapsed_ms, 2), backend
+
+    def unload(self) -> None:
+        """Release neural segmentation weights and reclaim CUDA VRAM."""
+        with self._lock:
+            self._rmbg_model = None
+            self._rmbg_device = None
+            self._rmbg_init_attempted = False
+            gc.collect()
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
 
     def get_status(self) -> dict[str, Any]:
         cached = resolve_cached_model_path("birefnet-onnx", self.models_dir)

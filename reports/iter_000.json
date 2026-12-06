@@ -1,0 +1,209 @@
+{
+  "iter": 0,
+  "timestamp": "2026-12-06T02:42:08.459845+00:00",
+  "tier": "high",
+  "mode": "portrait",
+  "fast_proxy": false,
+  "pre_health_version": "2.3.0",
+  "scenes": [
+    {
+      "scene_id": "studio_sculpture",
+      "job_id": "",
+      "status": "failed",
+      "source_name": null,
+      "quality": null,
+      "scene_preset": null,
+      "detected_scene": null,
+      "selected_engine": null,
+      "execution_mode": null,
+      "routing_reason": null,
+      "nodes_used": [],
+      "server_total_ms": 0.0,
+      "total_wall_ms": 4641.59,
+      "stage_ms": {},
+      "vertex_count": 0,
+      "face_count": 0,
+      "culled_faces": 0,
+      "fov_deg": null,
+      "is_portrait_fixture": false,
+      "continuity": null,
+      "depth_pbr": null,
+      "exports": {
+        "tested": 0,
+        "passed": 0,
+        "details": {}
+      }
+    },
+    {
+      "scene_id": "cyber_archway",
+      "job_id": "",
+      "status": "failed",
+      "source_name": null,
+      "quality": null,
+      "scene_preset": null,
+      "detected_scene": null,
+      "selected_engine": null,
+      "execution_mode": null,
+      "routing_reason": null,
+      "nodes_used": [],
+      "server_total_ms": 0.0,
+      "total_wall_ms": 3964.93,
+      "stage_ms": {},
+      "vertex_count": 0,
+      "face_count": 0,
+      "culled_faces": 0,
+      "fov_deg": null,
+      "is_portrait_fixture": false,
+      "continuity": null,
+      "depth_pbr": null,
+      "exports": {
+        "tested": 0,
+        "passed": 0,
+        "details": {}
+      }
+    },
+    {
+      "scene_id": "mountain_vista",
+      "job_id": "",
+      "status": "failed",
+      "source_name": null,
+      "quality": null,
+      "scene_preset": null,
+      "detected_scene": null,
+      "selected_engine": null,
+      "execution_mode": null,
+      "routing_reason": null,
+      "nodes_used": [],
+      "server_total_ms": 0.0,
+      "total_wall_ms": 3269.27,
+      "stage_ms": {},
+      "vertex_count": 0,
+      "face_count": 0,
+      "culled_faces": 0,
+      "fov_deg": null,
+      "is_portrait_fixture": false,
+      "continuity": null,
+      "depth_pbr": null,
+      "exports": {
+        "tested": 0,
+        "passed": 0,
+        "details": {}
+      }
+    },
+    {
+      "scene_id": "20160707_185119 Copy.JPG",
+      "status": "failed",
+      "error": "HTTP 500: {\"detail\":\"AcceleratorError: CUDA error: out of memory\\nSearch for `cudaErrorMemoryAllocation' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might b",
+      "total_wall_ms": 2031.32,
+      "is_portrait_fixture": true
+    }
+  ],
+  "ternary_codec_check": {
+    "unrecovered_ecc_errors": 0,
+    "codec_psnr_db": 25.23,
+    "codec_compression_ratio": 19.9988,
+    "ecc_compression_ratio": 15.876,
+    "ecc_single_errors_corrected": 32
+  },
+  "efficiency": {
+    "nvml_available": true,
+    "vram_total_gb": 11.94,
+    "initial_vram_gb": 11.505,
+    "peak_vram_gb": 11.514,
+    "vram_headroom_mb": 436.7,
+    "server_vram_peak_delta_mb": 9.0,
+    "proxy_run_ms": 1940.5,
+    "high_avg_wall_ms": 0.0
+  },
+  "routing_telemetry_ui": {
+    "policies": {
+      "auto": {
+        "passed": true,
+        "execution_mode": "edge_offload",
+        "nodes_used": [
+          "microdesktop",
+          "cyberpowerpc"
+        ],
+        "depth_backend": "edge:DmlExecutionProvider",
+        "depth_model": "onnx-community/depth-anything-v2-base/onnx/model_fp16.onnx",
+        "wall_ms": 1940.5
+      },
+      "prefer_edge": {
+        "passed": true,
+        "execution_mode": "edge_offload",
+        "nodes_used": [
+          "microdesktop",
+          "cyberpowerpc"
+        ],
+        "depth_backend": "edge:DmlExecutionProvider",
+        "depth_model": "onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
+        "wall_ms": 1552.4
+      },
+      "local_gpu": {
+        "passed": false,
+        "status": 500,
+        "error": "{\"detail\":\"AcceleratorError: CUDA error: out of memory\\nSearch for `cudaErrorMemoryAllocation' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.\\nCUDA ke"
+      },
+      "local_cpu": {
+        "passed": true,
+        "execution_mode": "local_cpu",
+        "nodes_used": [
+          "cyberpowerpc"
+        ],
+        "depth_backend": "onnx-cpu",
+        "depth_model": "onnx-community/depth-anything-v2-small/onnx/model_fp16.onnx",
+        "wall_ms": 2317.8
+      }
+    },
+    "telemetry": {
+      "edge_jobs_completed": 2,
+      "edge_avg_inference_ms": 67.84,
+      "edge_rtt_ms": 82.33,
+      "edge_npu_profile": null,
+      "edge_active_onnx_provider": "DmlExecutionProvider",
+      "edge_jobs_incremented": true,
+      "routing_reason_consistent": true,
+      "edge_metrics_populated": false
+    },
+    "exports": {
+      "tested": 0,
+      "passed": 0
+    },
+    "ui": {
+      "assets_200": {
+        "/": true,
+        "/static/app.js": true,
+        "/static/styles.css": true,
+        "/static/settings-guide.js": true,
+        "/static/snip-tool.js": true
+      },
+      "js_syntax_ok": true,
+      "pkg_version": "2.3.0",
+      "version_consistent_in_html": true,
+      "has_microdesktop_beelink_naming": true,
+      "has_3d_loader": true,
+      "has_preset_badge": true,
+      "has_scene_mode": true,
+      "score_15": 15.0
+    }
+  },
+  "scores": {
+    "continuity": 0.0,
+    "depth_pbr": 9.69,
+    "latency_vram": 75.66,
+    "routing_ui": 63.0,
+    "composite": 33.94,
+    "aggregates": {
+      "weighted_lcr": 0.0,
+      "weighted_edge_stretch_ratio": 0.0,
+      "weighted_depth_jump_spikes": 0.0,
+      "weighted_hole_and_clip_rate": 0.0,
+      "avg_normal_consistency": 0.0,
+      "avg_boundary_alignment_iou": 0.0,
+      "avg_high_wall_ms": 0.0,
+      "proxy_run_ms": 1940.5,
+      "peak_vram_gb": 11.514,
+      "vram_headroom_mb": 436.7
+    }
+  }
+}

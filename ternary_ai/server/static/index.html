@@ -371,7 +371,7 @@
             <button type="button" class="seg-btn" data-value="landscape" title="Rooms, architecture &amp; outdoors — Microsoft MoGe-2 metric 3D + surface normals + exact camera FOV">Landscape</button>
             <button type="button" class="seg-btn" data-value="object_360" title="Isolated objects &amp; snipped props — Tencent Hunyuan3D-2mini Turbo true watertight 360° mesh">360&deg; Prop</button>
           </div>
-          <div class="control-hint" id="hint-scene">Auto-picks the best SOTA model per photo: MoGe-2 for landscapes, Depth Pro for portraits, Hunyuan3D-2mini for 360&deg; props, or Beelink SER9 for Balanced multitasking.</div>
+          <div class="control-hint" id="hint-scene">Auto-picks the best SOTA model per photo: MoGe-2 for landscapes, Depth Pro for portraits, Hunyuan3D-2mini for 360&deg; props, or microdesktop (Beelink SER9) for Balanced multitasking.</div>
         </div>
 
         <!-- Quality Tier -->
@@ -397,11 +397,11 @@
           </div>
           <select id="routing-select" class="select-input">
             <option value="auto" selected>Auto — Edge-First Offload + Parallel RTX 5070 (Recommended)</option>
-            <option value="prefer_edge">Prefer Edge — Max Offload to Beelink SER9 (auto failover)</option>
+            <option value="prefer_edge">Prefer Edge — Max Offload to microdesktop (Beelink SER9, auto failover)</option>
             <option value="local_gpu">Local GPU Only — cyberpowerpc RTX 5070</option>
             <option value="local_cpu">Local CPU Only — Desktop CPU fallback</option>
           </select>
-          <div class="control-hint" id="hint-routing">Offloads Fast &amp; Balanced AI to Beelink SER9 so you can multitask, and pairs RTX 5070 + BiRefNet Edge in parallel for High / Ultra.</div>
+          <div class="control-hint" id="hint-routing">Offloads Fast &amp; Balanced AI to microdesktop (Beelink SER9) so you can multitask, and pairs RTX 5070 + BiRefNet Edge in parallel for High / Ultra.</div>
         </div>
 
         <!-- Depth Relief Scale -->

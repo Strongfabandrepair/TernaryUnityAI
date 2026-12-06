@@ -316,11 +316,18 @@ function renderClusterSnapshot(cluster) {
 
     const vramUsed = m.gpu_vram_used_mb || 0;
     const vramTotal = m.gpu_vram_total_mb || 0;
+    const vramFree = Math.max(0, vramTotal - vramUsed);
     const vramPct = vramTotal > 0 ? Math.min(100, (vramUsed / vramTotal) * 100) : 0;
     $("primary-vram-val").textContent = vramTotal > 0
-      ? `${(vramUsed / 1024).toFixed(1)} / ${(vramTotal / 1024).toFixed(1)} GB`
+      ? `${(vramUsed / 1024).toFixed(1)} / ${(vramTotal / 1024).toFixed(1)} GB · ${(vramFree / 1024).toFixed(1)} GB free`
       : "No CUDA GPU";
-    $("primary-vram-bar").style.width = `${vramPct.toFixed(0)}%`;
+    const vramBar = $("primary-vram-bar");
+    vramBar.style.width = `${vramPct.toFixed(0)}%`;
+    vramBar.classList.remove("fill-emerald", "fill-violet", "fill-amber", "fill-rose");
+    if (vramPct >= 92) vramBar.classList.add("fill-rose");
+    else if (vramPct >= 85) vramBar.classList.add("fill-amber");
+    else if (vramPct >= 70) vramBar.classList.add("fill-violet");
+    else vramBar.classList.add("fill-emerald");
 
     const gpuUtil = m.gpu_utilization_percent;
     const gpuTemp = m.gpu_temperature_c;
@@ -376,7 +383,8 @@ function renderClusterSnapshot(cluster) {
       : edge.status === "online"
         ? "ONNX"
         : "Offline";
-    $("edge-provider-val").textContent = prov;
+    const provLabel = m.npu_profile ? `${prov} · ${m.npu_profile}` : prov;
+    $("edge-provider-val").textContent = provLabel;
     $("edge-provider-bar").style.width = edge.status === "online" ? "100%" : "0%";
 
     const eCpu = m.cpu_percent || 0;

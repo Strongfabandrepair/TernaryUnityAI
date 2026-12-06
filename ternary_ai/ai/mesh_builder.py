@@ -26,6 +26,7 @@ Features:
 
 from __future__ import annotations
 
+import gc
 import io
 import logging
 import math
@@ -421,28 +422,41 @@ def _purify_foreground_mask_with_depth(
     g_in[:, :-1] = np.maximum(g_in[:, :-1], dx)
 
     cliff_cut = max(0.045, min(0.11, float(discontinuity_threshold) * 0.78))
+    n_raw, raw_lbls, raw_stats, _ = cv2.connectedComponentsWithStats(
+        fg_b.astype(np.uint8), connectivity=8
+    )
+    raw_main_lbl = (
+        1 + int(np.argmax(raw_stats[1:, cv2.CC_STAT_AREA])) if n_raw > 1 else 0
+    )
+
     coherent = fg_b & (g_in < cliff_cut)
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(coherent.astype(np.uint8), connectivity=4)
 
     # Collect depth-coherent components above min_area
     bg_med = float(np.median(depth_grid[~fg_b])) if np.any(~fg_b) else 0.0
-    comps: list[tuple[int, int, float, bool]] = []
+    comps: list[tuple[int, int, float, bool, bool, int, int]] = []
     for lbl in range(1, n_lbl):
         area = int(stats[lbl, cv2.CC_STAT_AREA])
         if area < min_area:
             continue
         comp_m = labels == lbl
         med_d = float(np.median(depth_grid[comp_m]))
+        comp_left = int(stats[lbl, cv2.CC_STAT_LEFT])
+        comp_top = int(stats[lbl, cv2.CC_STAT_TOP])
+        comp_right = comp_left + int(stats[lbl, cv2.CC_STAT_WIDTH])
+        comp_bot = comp_top + int(stats[lbl, cv2.CC_STAT_HEIGHT])
         touches_border = (
-            stats[lbl, cv2.CC_STAT_LEFT] == 0
-            or stats[lbl, cv2.CC_STAT_TOP] == 0
-            or (stats[lbl, cv2.CC_STAT_LEFT] + stats[lbl, cv2.CC_STAT_WIDTH]) >= w
-            or (stats[lbl, cv2.CC_STAT_TOP] + stats[lbl, cv2.CC_STAT_HEIGHT]) >= h
+            comp_left == 0 or comp_top == 0 or comp_right >= w or comp_bot >= h
         )
+        touches_side_or_bot = comp_left == 0 or comp_right >= w or comp_bot >= h
         # Reject recessed background-depth islands mistakenly caught by the matte
         if med_d < bg_med + 0.025 and area < int(total_px * 0.12):
             continue
-        comps.append((lbl, area, med_d, touches_border))
+        raw_vals = raw_lbls[comp_m]
+        parent_raw_lbl = int(np.bincount(raw_vals).argmax()) if raw_vals.size else 0
+        comps.append(
+            (lbl, area, med_d, touches_border, touches_side_or_bot, comp_top, parent_raw_lbl)
+        )
 
     if not comps:
         # Fallback: keep standard connected components of fg_b above min_area
@@ -454,15 +468,26 @@ def _purify_foreground_mask_with_depth(
         return clean.astype(bool)
 
     comps.sort(key=lambda item: item[1], reverse=True)
-    main_lbl, main_area, main_med_d, _ = comps[0]
+    main_lbl, main_area, main_med_d, _, _, _, _ = comps[0]
 
     kept_lbls: list[int] = [main_lbl]
-    for lbl, area, med_d, touches_border in comps[1:]:
+    for lbl, area, med_d, touches_border, touches_side_or_bot, comp_top, parent_raw_lbl in comps[1:]:
         if primary_only:
-            # In isolated 3D cutout mode, drop incidental corner/border clutter at a
-            # completely different depth plane (e.g. a close lawn-chair corner in front of legs)
-            if touches_border and abs(med_d - main_med_d) > 0.20 and area < int(0.35 * main_area):
-                continue
+            if parent_raw_lbl != raw_main_lbl:
+                # Spatially disconnected 2D island (e.g. stray chair or corner object)
+                if touches_border or area < int(0.45 * main_area):
+                    continue
+            else:
+                # Connected in 2D to the primary subject (e.g. head above torso vs corner clutter touching a leg).
+                # Never drop interior body parts (head/face/limbs); only drop lower/side corner clutter
+                # at a distinctly different depth plane.
+                if (
+                    touches_side_or_bot
+                    and comp_top >= int(h * 0.25)
+                    and area < int(0.35 * main_area)
+                    and abs(med_d - main_med_d) > 0.12
+                ):
+                    continue
         kept_lbls.append(lbl)
 
     # Re-attach 1-2 px adjacent rim pixels inside fg_b ONLY if depth matches that component
@@ -1176,10 +1201,28 @@ def _reconstruct_planar_background_depth(
                 except Exception:
                     pass
 
-            # Smooth 1.8px architectural bevel between pure plane_near and pure plane_far:
-            # 100% pure RANSAC planes -> ZERO diagonal mask-boundary seams & ZERO embossed graphics!
-            near_soft = _blur_2d(near_region.astype(np.float32), sigma=1.8)
+            # Smooth architectural bevel between pure plane_near and pure plane_far:
+            # 100% pure RANSAC planes -> zero diagonal seams and zero cliff spikes!
+            bevel_sigma = max(4.5, min(h, w) / 64.0)
+            near_soft = _blur_2d(near_region.astype(np.float32), sigma=bevel_sigma)
             bg_depth = plane_near * near_soft + plane_far * (1.0 - near_soft)
+            trans_w = np.clip(4.0 * near_soft * (1.0 - near_soft), 0.0, 1.0)
+            if float(trans_w.max()) > 0.01:
+                bg_smooth = _blur_2d(bg_depth, sigma=max(2.5, min(h, w) / 120.0))
+                bg_depth = bg_depth * (1.0 - trans_w) + bg_smooth * trans_w
+            if np.any(fg_mask):
+                fg_p10 = float(np.percentile(depth_grid[fg_mask], 10.0))
+                cap_d = max(0.05, fg_p10 - 0.02)
+                excess = np.maximum(0.0, bg_depth - cap_d)
+                if float(excess.max()) > 0.0:
+                    capped_bg = np.where(
+                        bg_depth > cap_d,
+                        cap_d - 0.01 * np.tanh(excess / 0.08),
+                        bg_depth,
+                    ).astype(np.float32)
+                    cap_blur = _blur_2d(capped_bg, sigma=max(2.0, min(h, w) / 140.0))
+                    blend_cap = np.clip(excess / 0.04, 0.0, 1.0)
+                    bg_depth = capped_bg * (1.0 - blend_cap * 0.5) + cap_blur * (blend_cap * 0.5)
             return np.clip(bg_depth, 0.0, 1.0).astype(np.float32), dil_bool, near_region
 
     # Single-plane RANSAC or farther-value horizontal push-pull fallback
@@ -1309,19 +1352,36 @@ def _try_inpaint_lama_cuda(rgb_u8: np.ndarray, dil_mask_u8: np.ndarray) -> np.nd
                 _wx = torch.zeros((1, 3, fixed_sz, fixed_sz), device="cuda", dtype=torch.float32)
                 _wm = torch.zeros((1, 1, fixed_sz, fixed_sz), device="cuda", dtype=torch.float32)
                 _ = model(_wx, _wm)
+                del _wx, _wm
+            model.to("cpu")
+            torch.cuda.empty_cache()
             _LAMA_MODEL_CACHE["model"] = model
-            logger.info("Loaded Big-LaMa TorchScript background inpainter on CUDA (fixed 512x512).")
+            logger.info("Cached Big-LaMa TorchScript background inpainter in CPU RAM (0 MB idle VRAM).")
 
         model = _LAMA_MODEL_CACHE["model"]
         h, w = rgb_u8.shape[:2]
         img_in = cv2.resize(rgb_u8, (fixed_sz, fixed_sz), interpolation=cv2.INTER_AREA)
         msk_in = cv2.resize(dil_mask_u8, (fixed_sz, fixed_sz), interpolation=cv2.INTER_NEAREST)
 
-        img_t = torch.from_numpy(np.ascontiguousarray(img_in)).permute(2, 0, 1).unsqueeze(0).float().to("cuda", non_blocking=True) / 255.0
-        msk_t = (torch.from_numpy(np.ascontiguousarray(msk_in)).unsqueeze(0).unsqueeze(0).float().to("cuda", non_blocking=True) > 127.0).float()
+        img_t = None
+        msk_t = None
+        try:
+            model.to("cuda")
+            img_t = torch.from_numpy(np.ascontiguousarray(img_in)).permute(2, 0, 1).unsqueeze(0).float().to("cuda", non_blocking=True) / 255.0
+            msk_t = (torch.from_numpy(np.ascontiguousarray(msk_in)).unsqueeze(0).unsqueeze(0).float().to("cuda", non_blocking=True) > 127.0).float()
 
-        with torch.inference_mode():
-            pred = model(img_t, msk_t)[0].permute(1, 2, 0).clamp(0.0, 1.0).mul_(255.0).byte().cpu().numpy()
+            with torch.inference_mode():
+                pred = model(img_t, msk_t)[0].permute(1, 2, 0).clamp(0.0, 1.0).mul_(255.0).byte().cpu().numpy()
+        finally:
+            if img_t is not None:
+                del img_t
+            if msk_t is not None:
+                del msk_t
+            try:
+                model.to("cpu")
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
 
         if (fixed_sz, fixed_sz) != (h, w):
             return cv2.resize(pred, (w, h), interpolation=cv2.INTER_CUBIC)
@@ -1329,6 +1389,21 @@ def _try_inpaint_lama_cuda(rgb_u8: np.ndarray, dil_mask_u8: np.ndarray) -> np.nd
     except Exception as exc:  # noqa: BLE001
         logger.debug("Big-LaMa CUDA inpainting unavailable (%s); using layered fallback.", exc)
         return None
+
+
+def release_lama_cache() -> None:
+    """Release cached Big-LaMa TorchScript model weights and clear CUDA VRAM."""
+    if _LAMA_MODEL_CACHE.get("model") is not None:
+        _LAMA_MODEL_CACHE["model"] = None
+    _LAMA_MODEL_CACHE["attempted"] = False
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
 
 
 def _inpaint_background_rgb_layered(
@@ -1858,6 +1933,111 @@ def _try_open3d_poisson(
         return None
 
 
+def _compute_boundary_vertex_mask(
+    n_verts: int,
+    faces: np.ndarray,
+    border_lock_mask: np.ndarray | None = None,
+) -> np.ndarray:
+    """Return boolean mask of movable open-boundary vertices in ``faces``."""
+    bnd_mask = np.zeros(n_verts, dtype=bool)
+    if n_verts == 0 or len(faces) == 0:
+        return bnd_mask
+    all_e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
+    sorted_e = np.sort(all_e, axis=1)
+    keys = sorted_e[:, 0].astype(np.int64) * n_verts + sorted_e[:, 1].astype(np.int64)
+    uniq_keys, counts = np.unique(keys, return_counts=True)
+    bnd_keys = uniq_keys[counts == 1]
+    if bnd_keys.size == 0:
+        return bnd_mask
+    bnd_mask[(bnd_keys // n_verts).astype(np.int32)] = True
+    bnd_mask[(bnd_keys % n_verts).astype(np.int32)] = True
+    if border_lock_mask is not None:
+        bnd_mask &= ~border_lock_mask
+    return bnd_mask
+
+
+def _prune_disconnected_mesh_shards(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    uvs: np.ndarray,
+    colors: np.ndarray,
+    border_lock: np.ndarray | None = None,
+    face_w: np.ndarray | None = None,
+    used_indices: np.ndarray | None = None,
+    *,
+    primary_only: bool = False,
+    min_frac: float = 0.02,
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray | None,
+    np.ndarray | None,
+    np.ndarray | None,
+]:
+    """Prune small disconnected mesh shards (or secondary islands when ``primary_only=True``)."""
+    if len(faces) == 0 or len(verts) == 0:
+        return verts, faces, uvs, colors, border_lock, face_w, used_indices
+    try:
+        from scipy.sparse import csr_matrix
+        from scipy.sparse.csgraph import connected_components
+
+        n_v = len(verts)
+        n_f = len(faces)
+        all_e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]], axis=0)
+        sorted_e = np.sort(all_e, axis=1)
+        keys = sorted_e[:, 0].astype(np.int64) * (n_v + 1) + sorted_e[:, 1].astype(np.int64)
+        f_ids = np.tile(np.arange(n_f, dtype=np.int32), 3)
+
+        order = np.argsort(keys, kind="mergesort")
+        sk = keys[order]
+        sf = f_ids[order]
+        same = sk[:-1] == sk[1:]
+        fa = sf[:-1][same]
+        fb = sf[1:][same]
+
+        if fa.size == 0:
+            # No shared edges at all: fall back cleanly
+            return verts, faces, uvs, colors, border_lock, face_w, used_indices
+
+        rows = np.concatenate([fa, fb])
+        cols = np.concatenate([fb, fa])
+        adj = csr_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(n_f, n_f))
+        n_comp, f_labels = connected_components(adj, directed=False, return_labels=True)
+        if n_comp <= 1:
+            return verts, faces, uvs, colors, border_lock, face_w, used_indices
+
+        counts = np.bincount(f_labels, minlength=n_comp)
+        total_f = n_f
+        main_lbl = int(np.argmax(counts))
+        if primary_only and int(counts[main_lbl]) >= int(0.5 * total_f):
+            keep_comp = np.zeros(n_comp, dtype=bool)
+            keep_comp[main_lbl] = True
+        else:
+            min_faces = max(16, int(min_frac * total_f))
+            keep_comp = counts >= min_faces
+            if not np.any(keep_comp):
+                keep_comp[main_lbl] = True
+
+        keep_faces_mask = keep_comp[f_labels]
+        if bool(np.all(keep_faces_mask)):
+            return verts, faces, uvs, colors, border_lock, face_w, used_indices
+
+        kept_faces = faces[keep_faces_mask]
+        uniq_v, inv = np.unique(kept_faces.reshape(-1), return_inverse=True)
+        out_faces = inv.reshape(-1, 3).astype(np.int32)
+        out_verts = verts[uniq_v]
+        out_uvs = uvs[uniq_v]
+        out_colors = colors[uniq_v]
+        out_lock = border_lock[uniq_v] if border_lock is not None else None
+        out_fw = face_w[uniq_v] if face_w is not None else None
+        out_used = used_indices[uniq_v] if used_indices is not None else None
+        return out_verts, out_faces, out_uvs, out_colors, out_lock, out_fw, out_used
+    except Exception:
+        return verts, faces, uvs, colors, border_lock, face_w, used_indices
+
+
 class MeshBuilder:
     """Builds textured, layered edge-aware PBR 3D meshes and preview maps from RGB + Depth."""
 
@@ -1918,13 +2098,14 @@ class MeshBuilder:
             mask_f = np.clip(m, 0.0, 1.0)
 
         # 1. Full-resolution diagnostic & PBR textures
+        depth_diag = _soft_clamp_depth_percentiles(depth_refined)
         ternary_mask_full = compute_ternary_discontinuity_mask(
-            depth_refined, threshold=discontinuity_threshold
+            depth_diag, threshold=discontinuity_threshold
         )
         ternary_rgb = mask_to_rgb(ternary_mask_full)
         discontinuity_ratio = float(np.mean(ternary_mask_full != 0))
 
-        depth_color_rgb = depth_to_colormap(depth_refined)
+        depth_color_rgb = depth_to_colormap(depth_diag)
         # Compute sculpted normal-map relief at <= 512px then upsample (identical smooth normals, 3x faster!)
         if min(orig_h, orig_w) >= 32:
             if max(orig_h, orig_w) > 512:
@@ -2058,7 +2239,7 @@ class MeshBuilder:
                 ternary_grid,
                 discontinuity_threshold,
                 fg_subject_mask=fg_subject_mask,
-                primary_only=False,
+                primary_only=(not user_selected_mask),
                 user_selected=user_selected_mask,
             )
             if fg_mask_grid is not None:
@@ -2114,7 +2295,7 @@ class MeshBuilder:
             # so limbs stay organically connected without gaping waist slits or rubber-sheet curtains!
             body_w = np.clip(1.0 - face_weight, 0.0, 1.0) * fg_mask_grid.astype(np.float32)
             z_fg = _soften_face_steep_slopes_2d(
-                z_fg, fg_mask_grid, body_w, focal, max_slope_world=1.35, iterations=10
+                z_fg, fg_mask_grid, body_w, focal, max_slope_world=1.05, iterations=14
             )
 
             xs_fg = (cols - cx) * z_fg_unbeveled / focal
@@ -2182,6 +2363,29 @@ class MeshBuilder:
             fg_border_lock = border_flat[fg_used]
             fg_face_w = face_w_flat[fg_used]
 
+            (
+                fg_verts,
+                fg_faces,
+                fg_uvs,
+                fg_colors,
+                fg_border_lock,
+                fg_face_w,
+                fg_used,
+            ) = _prune_disconnected_mesh_shards(
+                fg_verts,
+                fg_faces,
+                fg_uvs,
+                fg_colors,
+                fg_border_lock,
+                fg_face_w,
+                fg_used,
+                primary_only=(not user_selected_mask),
+                min_frac=0.02,
+            )
+            assert fg_border_lock is not None
+            assert fg_face_w is not None
+            assert fg_used is not None
+
             # Sub-pixel iso-contour snapping + shrink-free Taubin boundary smoothing (zero serrated rim & zero ghost ring!)
             fg_verts, fg_uvs, fg_bnd_mask = _snap_and_smooth_open_boundary(
                 fg_verts,
@@ -2209,6 +2413,51 @@ class MeshBuilder:
                     lock_mask=fg_border_lock,
                     vertex_weight=smooth_w,
                 )
+
+            # Trim extreme rim sliver/stretched triangles produced along jagged cliff boundaries
+            if len(fg_faces) >= 32 and discontinuity_threshold < 0.45:
+                v0_f = fg_verts[fg_faces[:, 0]]
+                v1_f = fg_verts[fg_faces[:, 1]]
+                v2_f = fg_verts[fg_faces[:, 2]]
+                e0_f = np.linalg.norm(v1_f - v0_f, axis=1)
+                e1_f = np.linalg.norm(v2_f - v1_f, axis=1)
+                e2_f = np.linalg.norm(v0_f - v2_f, axis=1)
+                emax_f = np.maximum(np.maximum(e0_f, e1_f), e2_f)
+                emin_f = np.maximum(np.minimum(np.minimum(e0_f, e1_f), e2_f), 1e-8)
+                med_e_f = float(np.median(emax_f)) if emax_f.size else 1e-4
+                aspect_f = emax_f / emin_f
+                bad_tri = (emax_f > max(med_e_f * 3.8, 1e-5)) | (aspect_f > 5.8)
+                touches_bnd = np.any(fg_bnd_mask[fg_faces], axis=1)
+                drop_tri = bad_tri & (touches_bnd | (emax_f > max(med_e_f * 4.5, 1e-5)))
+                n_drop = int(np.sum(drop_tri))
+                if 0 < n_drop < max(16, int(0.04 * len(fg_faces))):
+                    fg_faces = fg_faces[~drop_tri]
+                    internal_culled += n_drop
+                    (
+                        fg_verts,
+                        fg_faces,
+                        fg_uvs,
+                        fg_colors,
+                        fg_border_lock,
+                        fg_face_w,
+                        fg_used,
+                    ) = _prune_disconnected_mesh_shards(
+                        fg_verts,
+                        fg_faces,
+                        fg_uvs,
+                        fg_colors,
+                        fg_border_lock,
+                        fg_face_w,
+                        fg_used,
+                        primary_only=(not user_selected_mask),
+                        min_frac=0.01,
+                    )
+                    assert fg_border_lock is not None
+                    assert fg_face_w is not None
+                    assert fg_used is not None
+                    fg_bnd_mask = _compute_boundary_vertex_mask(
+                        len(fg_verts), fg_faces, fg_border_lock
+                    )
 
             # 5b. Foreshortened Oblique UV Equalization + 3DMM Symmetry Texture Synthesis
             if oblique_synthesis and min(gh, gw) >= 24:
@@ -2327,8 +2576,61 @@ class MeshBuilder:
                 )
                 z_bg = _disparity_to_z(bg_depth_grid, depth_scale)
 
-                # Guarantee background behind foreground stays strictly behind inflated cranium / 360° back shell
-                z_bg = np.where(fg_mask_grid, np.maximum(z_bg, z_fg_deepest_grid + 0.045), z_bg).astype(np.float32)
+                # Guarantee background stays strictly behind the inflated subject & 360° back shell
+                # across both fg_mask_grid and a smoothly feathered dilated halo (zero sheet pull-through!)
+                fg_actual_max_dist = float(np.max(-(fg_verts[:, 2] - z_pivot)))
+                if back_verts is not None and len(back_verts) > 0:
+                    fg_actual_max_dist = max(
+                        fg_actual_max_dist, float(np.max(-(back_verts[:, 2] - z_pivot)))
+                    )
+                z_fg_global_floor = (
+                    max(
+                        fg_actual_max_dist,
+                        float(np.percentile(z_fg_deepest_grid[fg_mask_grid], 98.0)),
+                    )
+                    + 0.025
+                )
+                z_fg_nearest = z_fg_deepest_grid.copy()
+                halo_w = fg_mask_grid.astype(np.float32)
+                try:
+                    import cv2
+
+                    halo_r = max(12, min(gh, gw) // 24)
+                    dist_out, n_idx_bg = cv2.distanceTransformWithLabels(
+                        (~fg_mask_grid).astype(np.uint8),
+                        cv2.DIST_L2,
+                        5,
+                        labelType=cv2.DIST_LABEL_PIXEL,
+                    )
+                    fy_b, fx_b = np.nonzero(fg_mask_grid)
+                    fg_z_vals = z_fg_deepest_grid[fy_b, fx_b]
+                    if int(n_idx_bg.max()) == len(fg_z_vals):
+                        z_fg_nearest = fg_z_vals[np.clip(n_idx_bg - 1, 0, len(fg_z_vals) - 1)]
+                        z_fg_nearest = _blur_2d(
+                            z_fg_nearest.astype(np.float32), sigma=max(3.5, min(gh, gw) / 80.0)
+                        )
+                    halo_lin = np.clip(1.0 - dist_out / float(halo_r), 0.0, 1.0).astype(np.float32)
+                    halo_w = np.where(fg_mask_grid, 1.0, halo_lin * halo_lin * (3.0 - 2.0 * halo_lin)).astype(np.float32)
+                except Exception:
+                    pass
+
+                z_bg_min_req = np.maximum(z_fg_nearest + 0.065, z_fg_global_floor).astype(np.float32)
+                z_bg_halo = z_bg * (1.0 - halo_w) + np.maximum(z_bg, z_bg_min_req) * halo_w
+                z_bg = np.where(fg_mask_grid, np.maximum(z_bg, z_bg_min_req), np.maximum(z_bg, z_bg_halo)).astype(np.float32)
+                z_bg_floor_grid = np.where(
+                    fg_mask_grid, z_bg_min_req, z_fg_global_floor - 0.005
+                ).astype(np.float32)
+                z_bg = np.maximum(z_bg, z_bg_floor_grid).astype(np.float32)
+                z_bg = _soften_face_steep_slopes_2d(
+                    z_bg,
+                    np.ones((gh, gw), dtype=bool),
+                    np.ones((gh, gw), dtype=np.float32),
+                    focal,
+                    max_slope_world=1.45,
+                    iterations=18,
+                )
+                z_bg = np.maximum(z_bg, z_bg_floor_grid).astype(np.float32)
+                z_bg_floor_flat = z_bg_floor_grid.reshape(-1)
 
                 xs_bg = (cols - cx) * z_bg / focal
                 ys_bg = -(rows - cy) * z_bg / focal
@@ -2347,6 +2649,7 @@ class MeshBuilder:
                         mu=-0.28,
                         lock_mask=border_flat,
                     )
+                bg_verts[:, 2] = np.minimum(bg_verts[:, 2], -z_bg_floor_flat)
                 bg_verts[:, 2] += z_pivot
                 bg_normals = _compute_vertex_normals(bg_verts, bg_faces)
 
@@ -2414,6 +2717,14 @@ class MeshBuilder:
             # Single-layer reconstruction (smooth scenes or explicit foreground isolation cutout)
             depth_sculpted = _sculpt_foreground_relief(depth_clamped)
             z_dist = _disparity_to_z(depth_sculpted, depth_scale)
+            z_dist = _soften_face_steep_slopes_2d(
+                z_dist,
+                np.ones((gh, gw), dtype=bool),
+                np.ones((gh, gw), dtype=np.float32),
+                focal,
+                max_slope_world=1.6,
+                iterations=6,
+            )
             xs = (cols - cx) * z_dist / focal
             ys = -(rows - cy) * z_dist / focal
             zs = -z_dist
@@ -2448,6 +2759,28 @@ class MeshBuilder:
             uvs = uvs_all[used_verts]
             colors_rgb = colors_all[used_verts]
             lock_used = border_flat[used_verts]
+
+            (
+                vertices,
+                faces,
+                uvs,
+                colors_rgb,
+                lock_used,
+                _,
+                used_verts,
+            ) = _prune_disconnected_mesh_shards(
+                vertices,
+                faces,
+                uvs,
+                colors_rgb,
+                lock_used,
+                None,
+                used_verts,
+                primary_only=False,
+                min_frac=0.01,
+            )
+            assert lock_used is not None
+            assert used_verts is not None
 
             z_pivot = float(np.median(-vertices[:, 2])) if len(vertices) else 1.5
             vertices[:, 2] += z_pivot
