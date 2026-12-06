@@ -547,6 +547,8 @@ function positionPopover(anchorEl) {
 
   const rect = anchorEl.getBoundingClientRect();
   const popRect = pop.getBoundingClientRect();
+  const popW = pop.offsetWidth || popRect.width || 350;
+  const popH = pop.offsetHeight || popRect.height || 260;
   const margin = 12;
 
   // If the ? button is inside the left control rail, float the popover cleanly
@@ -555,7 +557,7 @@ function positionPopover(anchorEl) {
   let left;
   if (railPanel) {
     const panelRight = railPanel.getBoundingClientRect().right;
-    if (panelRight + 12 + popRect.width <= window.innerWidth - margin) {
+    if (panelRight + 12 + popW <= window.innerWidth - margin) {
       left = panelRight + 12;
     } else {
       left = rect.right + 10;
@@ -564,16 +566,16 @@ function positionPopover(anchorEl) {
     left = rect.right + 10;
   }
 
-  if (left + popRect.width > window.innerWidth - margin) {
-    left = rect.left - popRect.width - 10;
+  if (left + popW > window.innerWidth - margin) {
+    left = rect.left - popW - 10;
   }
   if (left < margin) {
-    left = Math.max(margin, Math.min(rect.left, window.innerWidth - popRect.width - margin));
+    left = Math.max(margin, Math.min(rect.left, window.innerWidth - popW - margin));
   }
 
   let top = rect.top - 18;
-  if (top + popRect.height > window.innerHeight - margin) {
-    top = window.innerHeight - popRect.height - margin;
+  if (top + popH > window.innerHeight - margin) {
+    top = window.innerHeight - popH - margin;
   }
   if (top < margin) {
     top = margin;
@@ -1031,11 +1033,13 @@ function wireSettingsGuide() {
     closeHelpPopover();
   });
 
-  window.addEventListener("resize", () => {
+  const repositionIfOpen = () => {
     if (activeHelpAnchor && !$("help-popover")?.hidden) {
       positionPopover(activeHelpAnchor);
     }
-  });
+  };
+  window.addEventListener("resize", repositionIfOpen);
+  window.addEventListener("scroll", repositionIfOpen, { passive: true });
 
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;

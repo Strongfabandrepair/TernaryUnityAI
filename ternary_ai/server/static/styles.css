@@ -1538,7 +1538,6 @@ input[type="range"] {
   background: rgba(10, 16, 32, 0.96);
   border: 1px solid rgba(56, 189, 248, 0.42);
   box-shadow: 0 22px 55px rgba(5, 8, 15, 0.8), 0 0 0 1px rgba(139, 92, 246, 0.14);
-  animation: popoverIn 0.14s ease-out;
 }
 
 .help-popover[hidden] {
@@ -2932,7 +2931,7 @@ select:focus-visible,
 }
 
 /* Interactive Cursor-Tracked Specular Spotlight on Cards & Popups */
-.spotlight-surface,
+.spotlight-surface:not(.help-popover),
 .node-card,
 .preset-chip,
 .guide-card,
@@ -3686,6 +3685,10 @@ select:focus-visible,
 
 /* Custom 3D Spatial Unfold & Live Perspective Tilt on #help-popover */
 .help-popover {
+  position: fixed !important;
+  z-index: 1200 !important;
+  overflow: visible !important;
+  animation: none !important;
   transform-style: preserve-3d;
   will-change: transform, opacity, filter;
   background:
@@ -3728,9 +3731,14 @@ select:focus-visible,
     inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
 }
 
+.help-popover::before {
+  border-radius: inherit;
+}
+
 /* Prismatic Rainbow Top Ribbon */
 .help-popover .popover-ribbon {
   height: 3.5px;
+  border-radius: 14px 14px 0 0;
   background: linear-gradient(
     90deg,
     #ff6b9d,

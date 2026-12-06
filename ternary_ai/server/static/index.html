@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.3.4" />
   <script type="importmap">
     {
       "imports": {
@@ -220,7 +220,7 @@
         </div>
 
         <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Drop image or click to upload">
-          <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+          <input id="file-input" name="file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload 2D photo" hidden />
           <div class="input-preview-wrap" id="input-preview-wrap" style="display:none;">
             <img id="input-preview" class="input-preview" alt="Selected input preview" />
             <canvas id="input-snip-mini-overlay" class="input-snip-mini-overlay" aria-hidden="true"></canvas>
@@ -362,10 +362,10 @@
         <!-- Task-Aware Scene Mode (Auto Model Router) -->
         <div class="control-group">
           <div class="control-label-row">
-            <label class="control-label">Scene Mode (Smart AI Router)</label>
+            <span class="control-label" id="label-scene-mode">Scene Mode (Smart AI Router)</span>
             <button type="button" class="help-btn" data-help="scene_preset" aria-label="Explain Scene Mode Smart AI Router" title="How does Scene Mode choose the best AI model?">?</button>
           </div>
-          <div class="segmented" id="scene-segment">
+          <div class="segmented" id="scene-segment" role="group" aria-labelledby="label-scene-mode">
             <button type="button" class="seg-btn active" data-value="auto" title="Automatically detects Portraits (Depth Pro), Landscapes (MoGe-2), 360° Props (Hunyuan3D-2mini), or Edge Offload">Auto</button>
             <button type="button" class="seg-btn" data-value="portrait" title="Faces &amp; people — Apple Depth Pro 1536px metric depth + BiRefNet hair matting">Portrait</button>
             <button type="button" class="seg-btn" data-value="landscape" title="Rooms, architecture &amp; outdoors — Microsoft MoGe-2 metric 3D + surface normals + exact camera FOV">Landscape</button>
@@ -377,10 +377,10 @@
         <!-- Quality Tier -->
         <div class="control-group">
           <div class="control-label-row">
-            <label class="control-label">Quality Tier</label>
+            <span class="control-label" id="label-quality-tier">Quality Tier</span>
             <button type="button" class="help-btn" data-help="quality" aria-label="Explain Quality Tier" title="What does Quality Tier do?">?</button>
           </div>
-          <div class="segmented" id="quality-segment">
+          <div class="segmented" id="quality-segment" role="group" aria-labelledby="label-quality-tier">
             <button type="button" class="seg-btn" data-value="fast" title="Fastest preview — 100% offloaded to microdesktop so your desktop stays free">Fast</button>
             <button type="button" class="seg-btn active" data-value="balanced" title="Multitask sweet spot — offloads depth &amp; matting to microdesktop when online">Balanced</button>
             <button type="button" class="seg-btn" data-value="high" title="Depth-Anything-V2-Large on RTX 5070 in parallel with BiRefNet matting on microdesktop">High</button>
@@ -395,7 +395,7 @@
             <label class="control-label" for="routing-select">Distributed Routing Policy</label>
             <button type="button" class="help-btn" data-help="routing" aria-label="Explain Distributed Routing Policy" title="How are desktop GPU and mini-PC NPU used?">?</button>
           </div>
-          <select id="routing-select" class="select-input">
+          <select id="routing-select" name="routing_policy" class="select-input">
             <option value="auto" selected>Auto — Edge-First Offload + Parallel RTX 5070 (Recommended)</option>
             <option value="prefer_edge">Prefer Edge — Max Offload to microdesktop (Beelink SER9, auto failover)</option>
             <option value="local_gpu">Local GPU Only — cyberpowerpc RTX 5070</option>
@@ -416,7 +416,7 @@
               <span class="slider-val" id="depth-scale-val">1.00</span>
             </div>
           </div>
-          <input id="depth-scale" type="range" min="0.3" max="3.5" step="0.05" value="1.0" />
+          <input id="depth-scale" name="depth_scale" type="range" min="0.3" max="3.5" step="0.05" value="1.0" />
           <div class="slider-ticks" aria-hidden="true">
             <span>Subtle (Faces)</span>
             <span>Balanced</span>
@@ -437,7 +437,7 @@
               <span class="slider-val" id="disc-threshold-val">0.080</span>
             </div>
           </div>
-          <input id="disc-threshold" type="range" min="0.01" max="0.25" step="0.005" value="0.08" />
+          <input id="disc-threshold" name="discontinuity_threshold" type="range" min="0.01" max="0.25" step="0.005" value="0.08" />
           <div class="slider-ticks" aria-hidden="true">
             <span>Split Edges</span>
             <span>Balanced</span>
@@ -456,8 +456,8 @@
               </div>
               <small>Cuts out the background to create a standalone 3D subject</small>
             </div>
-            <label class="toggle-switch-wrap" aria-label="Toggle Foreground Isolation">
-              <input type="checkbox" id="toggle-foreground" />
+            <label class="toggle-switch-wrap">
+              <input type="checkbox" id="toggle-foreground" name="isolate_foreground" />
               <span class="toggle-switch"></span>
             </label>
           </div>
@@ -470,8 +470,8 @@
               </div>
               <small>Equalizes oblique UVs &amp; synthesizes turned-away cheek/eye detail</small>
             </div>
-            <label class="toggle-switch-wrap" aria-label="Toggle 3DMM Oblique Synthesis">
-              <input type="checkbox" id="toggle-oblique" checked />
+            <label class="toggle-switch-wrap">
+              <input type="checkbox" id="toggle-oblique" name="oblique_synthesis" checked />
               <span class="toggle-switch"></span>
             </label>
           </div>
@@ -484,8 +484,8 @@
               </div>
               <small>Synthesizes a watertight back shell &amp; rear texture for 360&deg; orbits</small>
             </div>
-            <label class="toggle-switch-wrap" aria-label="Toggle Full 360 Closed Volume">
-              <input type="checkbox" id="toggle-full360" />
+            <label class="toggle-switch-wrap">
+              <input type="checkbox" id="toggle-full360" name="full_360" />
               <span class="toggle-switch"></span>
             </label>
           </div>
@@ -498,8 +498,8 @@
               </div>
               <small>Uses Depth-Anything-V2-Large instead of Depth Pro (~1.5 GB VRAM)</small>
             </div>
-            <label class="toggle-switch-wrap" aria-label="Toggle Low-VRAM Fast Portrait">
-              <input type="checkbox" id="toggle-fast-portrait" />
+            <label class="toggle-switch-wrap">
+              <input type="checkbox" id="toggle-fast-portrait" name="fast_portrait" />
               <span class="toggle-switch"></span>
             </label>
           </div>
@@ -512,8 +512,8 @@
               </div>
               <small>Shrinks 3D depth data ~20&times; for fast Wi-Fi / Quest 3 streaming</small>
             </div>
-            <label class="toggle-switch-wrap" aria-label="Toggle Ternary 5-Trit/Byte Codec">
-              <input type="checkbox" id="toggle-ternary" checked />
+            <label class="toggle-switch-wrap">
+              <input type="checkbox" id="toggle-ternary" name="ternary_compress" checked />
               <span class="toggle-switch"></span>
             </label>
           </div>
@@ -526,8 +526,8 @@
               </div>
               <small>Self-healing error protection for wireless or remote transfers</small>
             </div>
-            <label class="toggle-switch-wrap" aria-label="Toggle Ternary SECDED ECC">
-              <input type="checkbox" id="toggle-ecc" />
+            <label class="toggle-switch-wrap">
+              <input type="checkbox" id="toggle-ecc" name="ternary_ecc" />
               <span class="toggle-switch"></span>
             </label>
           </div>
@@ -856,7 +856,9 @@
       <input
         type="search"
         id="guide-search"
+        name="guide_search"
         class="guide-search-input"
+        aria-label="Filter settings guide"
         placeholder="Filter settings (e.g. MoGe-2, Depth Pro, 360, Quest 3, NPU)..."
         autocomplete="off"
       />
@@ -910,7 +912,7 @@
 
       <div class="snip-brush-wrap" id="snip-brush-wrap" hidden>
         <label for="snip-brush-size">Size</label>
-        <input id="snip-brush-size" type="range" min="10" max="90" step="2" value="32" />
+        <input id="snip-brush-size" name="snip_brush_size" type="range" min="10" max="90" step="2" value="32" />
       </div>
 
       <div class="snip-tool-group" role="group" aria-label="Include or exclude mode">
@@ -925,12 +927,12 @@
       </div>
 
       <label class="snip-check-pill" title="Uses RMBG-1.4 + GrabCut to snap your box or lasso tightly onto real object edges">
-        <input type="checkbox" id="snip-smart-snap" checked />
+        <input type="checkbox" id="snip-smart-snap" name="snip_smart_snap" checked />
         <span>Smart AI Snap</span>
       </label>
 
       <label class="snip-check-pill" title="Automatically enables Foreground Isolation when applying snips">
-        <input type="checkbox" id="snip-auto-isolate" checked />
+        <input type="checkbox" id="snip-auto-isolate" name="snip_auto_isolate" checked />
         <span>Isolate Cutout</span>
       </label>
 
@@ -967,8 +969,8 @@
     </div>
   </section>
 
-  <script type="module" src="/static/app.js"></script>
-  <script type="module" src="/static/settings-guide.js"></script>
-  <script type="module" src="/static/snip-tool.js"></script>
+  <script type="module" src="/static/app.js?v=2.3.4"></script>
+  <script type="module" src="/static/settings-guide.js?v=2.3.4"></script>
+  <script type="module" src="/static/snip-tool.js?v=2.3.4"></script>
 </body>
 </html>
