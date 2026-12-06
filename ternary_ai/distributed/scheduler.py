@@ -382,6 +382,20 @@ class DistributedScheduler:
         except Exception:
             pass
 
+    def _check_low_vram_guard(self, threshold_mb: float = 2600.0) -> bool:
+        """Return True when free CUDA VRAM falls below ``threshold_mb``."""
+        if self._gpu_depth_injected:
+            return False
+        try:
+            import torch
+
+            if not torch.cuda.is_available():
+                return False
+            free_bytes, _ = torch.cuda.mem_get_info()
+            return free_bytes < float(threshold_mb) * 1024.0 * 1024.0
+        except Exception:
+            return False
+
     async def _run_moge2_depth(
         self, rgb: np.ndarray
     ) -> tuple[np.ndarray, float, str, str]:
@@ -732,6 +746,7 @@ class DistributedScheduler:
             gen3d_ok = (self._gen3d is not None) or (
                 not self._mesh_builder_injected and not self._gpu_depth_injected and is_hunyuan3d_available()
             )
+            low_vram_guard = await asyncio.to_thread(self._check_low_vram_guard)
             decision = await asyncio.to_thread(
                 decide_model_routing,
                 rgb,
@@ -745,6 +760,8 @@ class DistributedScheduler:
                 moge2_available=moge_ok,
                 gen3d_available=gen3d_ok,
                 depth_pro_available=(not self._gpu_depth_injected) or req.quality == "ultra",
+                fast_portrait=req.fast_portrait,
+                low_vram_guard=low_vram_guard,
                 primary_node_id=primary_id,
                 edge_node_id=edge_id,
             )
@@ -907,6 +924,8 @@ class DistributedScheduler:
                         return await self._run_local_gpu_depth(rgb, "ultra" if req.quality == "ultra" else "high")
                 if selected_engine == "depth_pro":
                     return await self._run_local_gpu_depth(rgb, "ultra")
+                if selected_engine == "depth_v2_gpu" and req.quality == "ultra":
+                    return await self._run_local_gpu_depth(rgb, "high")
                 return await self._run_local_gpu_depth(rgb, req.quality)
 
             if policy == "local_cpu":

@@ -23,9 +23,18 @@ $ErrorActionPreference = "Stop"
 if (-not $EdgeDir) {
     $EdgeDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 }
-$PyExe = Join-Path $EdgeDir ".venv-edge\Scripts\python.exe"
+$XdnaCondaPy = Join-Path $EdgeDir ".venv-xdna2\python.exe"
+$XdnaScriptsPy = Join-Path $EdgeDir ".venv-xdna2\Scripts\python.exe"
+$LegacyVenvPy = Join-Path $EdgeDir ".venv-edge\Scripts\python.exe"
+if (Test-Path $XdnaCondaPy) {
+    $PyExe = $XdnaCondaPy
+} elseif (Test-Path $XdnaScriptsPy) {
+    $PyExe = $XdnaScriptsPy
+} else {
+    $PyExe = $LegacyVenvPy
+}
 if (-not (Test-Path $PyExe)) {
-    throw "Edge virtualenv python not found at '$PyExe'. Run install_microdesktop.ps1 first."
+    throw "Edge python not found at '$PyExe'. Run install_microdesktop.ps1 or provision .venv-xdna2 first."
 }
 
 $IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -113,9 +122,50 @@ Write-Host "[3/4] Registering NSSM Windows service '$ServiceName' ..." -Foregrou
 & $NssmExe set $ServiceName AppRestartDelay 5000 | Out-Host
 
 $EnvLines = @(
+    "PYTHONNOUSERSITE=1",
     "TERNARY_MODELS_DIR=$ModelsDir",
     "TERNARY_NPU_PROFILE=$NpuProfile"
 )
+# Auto-wire latest AMD Ryzen AI XDNA 2 runtime DLLs & environment variables when installed
+$RyzenRoot = @("C:\Program Files\RyzenAI", "C:\Program Files\AMD RyzenAI") | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($RyzenRoot) {
+    $LatestRai = Get-ChildItem $RyzenRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+    $RaiDir = if ($LatestRai) { $LatestRai } else { $RyzenRoot }
+    $EnvLines += "RYZEN_AI_INSTALLATION_PATH=$RaiDir"
+
+    # Copy required VitisAI runtime DLLs from RyzenAI\onnxruntime\bin into onnxruntime\capi
+    $PyParent = Split-Path -Parent $PyExe
+    $VenvRoot = if ((Split-Path -Leaf $PyParent) -eq "Scripts") { Split-Path -Parent $PyParent } else { $PyParent }
+    $OrtCapi = Join-Path $VenvRoot "Lib\site-packages\onnxruntime\capi"
+    $VitisDlls = @(
+        "aiecompiler_client.dll",
+        "dyn_dispatch_core.dll",
+        "onnxruntime_vitisai_ep.dll",
+        "onnxruntime_vitis_ai_custom_ops.dll"
+    )
+    if (Test-Path $OrtCapi) {
+        foreach ($dllName in $VitisDlls) {
+            $dllSrc = Join-Path $RaiDir "onnxruntime\bin\$dllName"
+            $dllDst = Join-Path $OrtCapi $dllName
+            if ((Test-Path $dllSrc) -and (-not (Test-Path $dllDst))) {
+                Copy-Item -Path $dllSrc -Destination $dllDst -Force
+            }
+        }
+    }
+
+    # Append XRT + ORT bins AFTER System32 (never prepend deployment\, which shadows D3D12Core/DirectML!)
+    $ExtraBins = @(
+        (Join-Path $RaiDir "xrt"),
+        (Join-Path $RaiDir "onnxruntime\bin"),
+        (Join-Path $VenvRoot "Library\bin"),
+        "C:\ProgramData\miniforge3\envs\ryzen-ai-1.6.1\Library\bin"
+    )
+    $ValidBins = $ExtraBins | Where-Object { Test-Path $_ }
+    if ($ValidBins) {
+        $MergedPath = ($env:Path.TrimEnd(";") + ";" + ($ValidBins -join ";"))
+        $EnvLines += "PATH=$MergedPath"
+    }
+}
 if ($ApiKey) {
     $EnvLines += "TERNARY_EDGE_API_KEY=$ApiKey"
 }

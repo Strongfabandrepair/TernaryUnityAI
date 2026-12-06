@@ -88,6 +88,7 @@ class ReconstructRequest(BaseModel):
     discontinuity_threshold: float = Field(default=0.08, ge=0.005, le=0.5)
     smooth_iters: int = Field(default=2, ge=0, le=10)
     isolate_foreground: bool = False
+    fast_portrait: bool = False
     oblique_synthesis: bool = True
     full_360: bool = False
     snip_regions: list[SnipRegion] = Field(default_factory=list)

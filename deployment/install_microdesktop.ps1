@@ -13,6 +13,7 @@ param(
     [int]$EdgePort = 8091,
     [ValidateSet("auto", "xdna2_int8_a16w8", "xdna2_int8_a8w8", "xdna2_bf16", "fp16_dml")]
     [string]$NpuProfile = "auto",
+    [string]$VenvName = ".venv-edge",
     [switch]$UseExistingVitisAI,
     [switch]$ConfigureFirewall,
     [switch]$DownloadEdgeModel
@@ -23,18 +24,18 @@ $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $RepoRoot
 
 Write-Host "=== TernaryUnityAI v2 Edge Worker Installer (microdesktop / Beelink SER9) ===" -ForegroundColor Cyan
-Write-Host "Repo Root: $RepoRoot | Target Port: $EdgePort"
+Write-Host "Repo Root: $RepoRoot | Target Port: $EdgePort | Venv: $VenvName"
 
 $HasUv = [bool](Get-Command uv -ErrorAction SilentlyContinue)
 if ($HasUv) {
-    Write-Host "`n[1/4] Creating Python $PythonVersion venv via uv ..." -ForegroundColor Yellow
-    uv venv --python $PythonVersion .venv-edge
-    $VenvPy = Join-Path $RepoRoot ".venv-edge\Scripts\python.exe"
+    Write-Host "`n[1/4] Creating Python $PythonVersion venv ($VenvName) via uv ..." -ForegroundColor Yellow
+    uv venv --python $PythonVersion $VenvName
+    $VenvPy = Join-Path $RepoRoot "$VenvName\Scripts\python.exe"
     $PipInstall = { param($PipArgs) uv pip install --python $VenvPy @PipArgs }
 } else {
-    Write-Host "`n[1/4] Creating venv via python -m venv ..." -ForegroundColor Yellow
-    python -m venv .venv-edge
-    $VenvPy = Join-Path $RepoRoot ".venv-edge\Scripts\python.exe"
+    Write-Host "`n[1/4] Creating venv ($VenvName) via python -m venv ..." -ForegroundColor Yellow
+    python -m venv $VenvName
+    $VenvPy = Join-Path $RepoRoot "$VenvName\Scripts\python.exe"
     $PipInstall = { param($PipArgs) & $VenvPy -m pip install @PipArgs }
 }
 
@@ -66,4 +67,4 @@ if ($ConfigureFirewall) {
 }
 
 Write-Host "`nEdge worker setup complete! Launch with:" -ForegroundColor Green
-Write-Host "  .\.venv-edge\Scripts\python.exe -m ternary_ai edge --host 0.0.0.0 --port $EdgePort --npu-profile $NpuProfile" -ForegroundColor White
+Write-Host "  .\$VenvName\Scripts\python.exe -m ternary_ai edge --host 0.0.0.0 --port $EdgePort --npu-profile $NpuProfile" -ForegroundColor White

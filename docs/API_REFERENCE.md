@@ -108,6 +108,7 @@ Reconstructs an uploaded 2D image (`multipart/form-data`) into 3D PBR meshes (`.
 | `discontinuity_threshold` | float | `0.08` | `0.005` – `0.5` | Balanced-ternary cliff culling threshold |
 | `smooth_iters` | int | `2` | `0` – `10` | Selective Taubin / surface smoothing iterations |
 | `isolate_foreground` | bool | `false` | `true` / `false` | Isolate foreground subject (automatically upgrades edge saliency fallback to local CUDA RMBG-1.4 when cached) |
+| `fast_portrait` | bool | `false` | `true` / `false` | Route `portrait` / `ultra` jobs through `Depth-Anything-V2-Large` + parallel `microdesktop` BiRefNet instead of Apple Depth Pro to maximize VRAM headroom alongside heavy GPU workloads *(auto-triggered if free CUDA VRAM < 2,600 MB)* |
 | `oblique_synthesis` | bool | `true` | `true` / `false` | 3DMM head-pose fitting + horizontal 3D arc-length UV equalization & symmetry micro-texture synthesis |
 | `full_360` | bool | `false` | `true` / `false` | Synthesize watertight 360° back shell & coherent row-banded rear texture; back-face culls background plane for unobstructed 180° orbits |
 | `snip_regions` | JSON string | `null` | `list[SnipRegion]` | Optional normalized `[0, 1]` user snip regions (`kind`: `rect`/`lasso`/`brush`, `mode`: `include`/`exclude`) selecting specific items to isolate or exclude |
@@ -269,7 +270,12 @@ curl -X POST http://localhost:8080/api/v1/samples/cyber_archway/reconstruct \
 Served by `ternary-ai edge` on `microdesktop`. When `TERNARY_EDGE_API_KEY` (or `--api-key`) is set, `/edge/v1/*` endpoints require header `X-Ternary-Key: <secret>` (otherwise returns `401`).
 
 #### `GET /health`
-Returns live edge host telemetry (`hostname`, `cpu_percent`, `ram_used_gb`, `ram_total_gb`, `onnx_providers`, `active_onnx_provider`, `loaded_models`, `status: "ok"`, `role: "edge"`, `auth_enabled`).
+Returns live edge host telemetry (`hostname`, `cpu_percent`, `ram_used_gb`, `ram_total_gb`, `onnx_providers`, `active_onnx_provider`, `loaded_models`, `status: "ok"`, `role: "edge"`, `auth_enabled`) alongside AMD XDNA 2 runtime fields:
+* `npu_profile`: Active quantization/provider profile (e.g., `"fp16_dml"`, `"xdna2_int8_a16w8"`).
+* `xdna2_ready`: `true` when `VitisAIExecutionProvider` is loaded and ready inside `.venv-xdna2`.
+* `vitisai_available`: `true` if `onnxruntime-vitisai` initialized cleanly.
+* `ryzen_ai_install_path`: Discovered AMD Ryzen AI installation folder (e.g., `C:\Program Files\RyzenAI\1.6.1`).
+* `supported_npu_profiles`: Registered NPU profile names.
 
 #### `POST /edge/v1/depth`
 Runs lightweight ONNX monocular depth estimation (`depth-v2-small-onnx`) and returns `EdgeInferenceResponse`.

@@ -317,10 +317,11 @@ class NodeRegistry:
                 provider = node.metrics.active_onnx_provider or "CPUExecutionProvider"
                 prov_short = provider.replace("ExecutionProvider", "")
                 npu_prof = node.metrics.npu_profile
+                xdna_tag = " · XDNA2 Ready" if (node.metrics.xdna2_ready and prov_short != "VitisAI") else ""
                 node.hardware_label = (
-                    f"Beelink SER9 Edge ({prov_short} · {npu_prof})"
+                    f"Beelink SER9 Edge ({prov_short} · {npu_prof}{xdna_tag})"
                     if npu_prof
-                    else f"Beelink SER9 Edge ({prov_short})"
+                    else f"Beelink SER9 Edge ({prov_short}{xdna_tag})"
                 )
                 remote_jobs = int(health_payload.get("jobs_completed") or 0)
                 if remote_jobs > node.jobs_completed:

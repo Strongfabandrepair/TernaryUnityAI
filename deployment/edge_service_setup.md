@@ -57,9 +57,23 @@ The edge worker automatically picks the best available ONNX Runtime execution pr
 
 ---
 
+## Native AMD Ryzen AI 1.6.1 XDNA 2 Runtime (`.venv-xdna2` on `microdesktop`)
+
+When **AMD Ryzen AI Software 1.6.1+** (`C:\Program Files\RyzenAI\1.6.1`, Strix Point XDNA 2 NPU) is installed on `microdesktop`, `install_edge_nssm_service.ps1` automatically prefers an isolated Python 3.12 `.venv-xdna2` environment containing **both** `VitisAIExecutionProvider` and `DmlExecutionProvider` (`onnxruntime-vitisai==1.23.2`, `voe==1.6.1`, `numpy==1.26.4`):
+
+1. **Required VitisAI DLL Copy**: `uv pip install` does not execute AMD's `installer.py`, so `install_edge_nssm_service.ps1` automatically copies `aiecompiler_client.dll`, `dyn_dispatch_core.dll`, `onnxruntime_vitisai_ep.dll`, and `onnxruntime_vitis_ai_custom_ops.dll` from `C:\Program Files\RyzenAI\1.6.1\onnxruntime\bin\` into `.venv-xdna2\Lib\site-packages\onnxruntime\capi\`.
+2. **Isolate User Site-Packages (`PYTHONNOUSERSITE=1`)**: Always run with `PYTHONNOUSERSITE=1` (or `python -s`) so user-installed NumPy 2.x wheels under `%APPDATA%` never shadow `.venv-xdna2`'s NumPy 1.26.4 ABI required by `onnxruntime_vitisai`.
+3. **Safe `PATH` Ordering**: **Never prepend** `C:\Program Files\RyzenAI\1.6.1\deployment` to `PATH` (its bundled `D3D12Core.dll`/`DirectML.dll` shadow `System32` and crash `DmlExecutionProvider`). `install_edge_nssm_service.ps1` appends `$RaiDir\xrt;$RaiDir\onnxruntime\bin;<venv>\Library\bin` to the **end** of `PATH`.
+4. **Verified XDNA 2 NPU vs. Depth Anything V2 Profile Choice**:
+   * AMD's Ryzen AI `quicktest.py` passes inside `.venv-xdna2` with **398 NPU operators** (`Actually running on NPU 1`).
+   * For Depth Anything V2 (DINOv2 ViT-S/14 + DPT), empirical benchmarks against Ryzen AI VAIP 1.6.1 (`target="X2"` for QDQ INT8 and `"VAIML"` for BF16/MLIR) achieve `2.83%` AIE op coverage due to DPT `ConvTranspose`/loop subgraph fallback (`~508–1222 ms` CPU fallback vs. **`~64 ms`** warm on Radeon 890M FP16 DirectML).
+   * Consequently, the production `TernaryUnityAI-Edge` service runs inside `.venv-xdna2` with `-NpuProfile fp16_dml` (`xdna2_ready: true`, `vitisai_available: true`, **64 ms DirectML throughput**), while quantized `xdna2_int8_a16w8` / `xdna2_int8_a8w8` models remain cached on disk for opt-in testing or future VAIP 1.7+ upgrades.
+
+---
+
 ## Auto-Start on Boot (NSSM Windows Service — Recommended)
 
-To run the edge worker as an automatic, self-healing Windows service on `microdesktop` (starts on boot before login, auto-restarts on failure, 10 MB online log rotation):
+To run the edge worker as an automatic, self-healing Windows service on `microdesktop` (starts on boot before login, auto-restarts on failure, 10 MB online log rotation, auto-wired `.venv-xdna2` environment when present):
 
 ### From `cyberpowerpc` over SSH:
 ```powershell
@@ -68,7 +82,7 @@ To run the edge worker as an automatic, self-healing Windows service on `microde
 
 ### Directly on `microdesktop` (Administrator PowerShell):
 ```powershell
-.\deployment\install_edge_nssm_service.ps1 -EdgeDir "C:\TernaryUnityAI-Edge" -EdgePort 8091 -NpuProfile auto
+.\deployment\install_edge_nssm_service.ps1 -EdgeDir "C:\TernaryUnityAI-Edge" -EdgePort 8091 -NpuProfile fp16_dml
 ```
 
 Manage the installed `TernaryUnityAI-Edge` service anytime with:

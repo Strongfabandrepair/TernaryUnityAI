@@ -947,6 +947,60 @@ def _soften_face_steep_slopes_2d(
     return z.astype(np.float32)
 
 
+def _enforce_background_lipschitz_slope_2d(
+    z_grid: np.ndarray,
+    focal: float,
+    *,
+    max_slope_world: float = 1.05,
+    z_floor_grid: np.ndarray | None = None,
+    passes: int = 3,
+) -> np.ndarray:
+    """Enforce bounded pixel-to-pixel depth slope on Layer A background sheets.
+
+    Combines bidirectional row/column Lipschitz clamping with mild Gaussian polish
+    while strictly respecting ``z_floor_grid`` so distant outdoor horizons never
+    generate stretched aspect-ratio triangles or foreground sheet pull-through.
+    """
+    h, w = z_grid.shape
+    z = np.asarray(z_grid, dtype=np.float32).copy()
+    if h < 2 or w < 2:
+        return z
+
+    inv_f = float(max_slope_world) / max(float(focal), 1.0)
+    floor = z_floor_grid.astype(np.float32) if z_floor_grid is not None else None
+
+    for _ in range(max(1, int(passes))):
+        for r in range(1, h):
+            prev = z[r - 1]
+            lim = prev + np.maximum(prev * inv_f, 1e-5)
+            z[r] = np.minimum(z[r], lim)
+            if floor is not None:
+                z[r] = np.maximum(z[r], floor[r])
+        for r in range(h - 2, -1, -1):
+            nxt = z[r + 1]
+            lim = nxt + np.maximum(nxt * inv_f, 1e-5)
+            z[r] = np.minimum(z[r], lim)
+            if floor is not None:
+                z[r] = np.maximum(z[r], floor[r])
+        for c in range(1, w):
+            prev = z[:, c - 1]
+            lim = prev + np.maximum(prev * inv_f, 1e-5)
+            z[:, c] = np.minimum(z[:, c], lim)
+            if floor is not None:
+                z[:, c] = np.maximum(z[:, c], floor[:, c])
+        for c in range(w - 2, -1, -1):
+            nxt = z[:, c + 1]
+            lim = nxt + np.maximum(nxt * inv_f, 1e-5)
+            z[:, c] = np.minimum(z[:, c], lim)
+            if floor is not None:
+                z[:, c] = np.maximum(z[:, c], floor[:, c])
+
+    z = _blur_2d(z, sigma=1.1).astype(np.float32)
+    if floor is not None:
+        z = np.maximum(z, floor).astype(np.float32)
+    return z
+
+
 def _bias_internal_occlusion_skirt_uvs(
     z_fg_unbeveled: np.ndarray,
     fg_mask: np.ndarray,
@@ -1203,7 +1257,7 @@ def _reconstruct_planar_background_depth(
 
             # Smooth architectural bevel between pure plane_near and pure plane_far:
             # 100% pure RANSAC planes -> zero diagonal seams and zero cliff spikes!
-            bevel_sigma = max(4.5, min(h, w) / 64.0)
+            bevel_sigma = max(6.5, min(h, w) / 48.0)
             near_soft = _blur_2d(near_region.astype(np.float32), sigma=bevel_sigma)
             bg_depth = plane_near * near_soft + plane_far * (1.0 - near_soft)
             trans_w = np.clip(4.0 * near_soft * (1.0 - near_soft), 0.0, 1.0)
@@ -2621,13 +2675,29 @@ class MeshBuilder:
                     fg_mask_grid, z_bg_min_req, z_fg_global_floor - 0.005
                 ).astype(np.float32)
                 z_bg = np.maximum(z_bg, z_bg_floor_grid).astype(np.float32)
+                # Smoothly cap far-horizon Z magnification behind z_fg_global_floor so
+                # perspective projection (z_far / z_near) cannot stretch distant outdoor triangles.
+                z_bg_max_span = max(0.32, 0.24 * float(z_fg_global_floor))
+                z_bg_excess = np.maximum(0.0, z_bg - float(z_fg_global_floor))
+                z_bg = (
+                    float(z_fg_global_floor)
+                    + z_bg_max_span * np.tanh(z_bg_excess / z_bg_max_span)
+                ).astype(np.float32)
+                z_bg = np.maximum(z_bg, z_bg_floor_grid).astype(np.float32)
+                z_bg = _enforce_background_lipschitz_slope_2d(
+                    z_bg,
+                    focal,
+                    max_slope_world=1.05,
+                    z_floor_grid=z_bg_floor_grid,
+                    passes=3,
+                )
                 z_bg = _soften_face_steep_slopes_2d(
                     z_bg,
                     np.ones((gh, gw), dtype=bool),
                     np.ones((gh, gw), dtype=np.float32),
                     focal,
-                    max_slope_world=1.45,
-                    iterations=18,
+                    max_slope_world=1.05,
+                    iterations=12,
                 )
                 z_bg = np.maximum(z_bg, z_bg_floor_grid).astype(np.float32)
                 z_bg_floor_flat = z_bg_floor_grid.reshape(-1)

@@ -293,10 +293,22 @@ class ForegroundSegmenter:
         try:
             import onnxruntime as ort
 
+            pref = self.preferred_provider
+            if pref is None and "fp16" in model_file.name.lower():
+                pref = "DmlExecutionProvider"
             providers, _ = select_onnx_providers(
-                preferred=self.preferred_provider,
+                preferred=pref,
                 cache_dir=self.cache_dir,
             )
+            # Never route unquantized FP16 BiRefNet through VitisAI unless explicitly requested
+            if self.preferred_provider is None and "fp16" in model_file.name.lower():
+                non_vitis = [
+                    p
+                    for p in providers
+                    if (p[0] if isinstance(p, tuple) else p) != "VitisAIExecutionProvider"
+                ]
+                if non_vitis:
+                    providers = non_vitis
             sess_opts = ort.SessionOptions()
             sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
             session = ort.InferenceSession(

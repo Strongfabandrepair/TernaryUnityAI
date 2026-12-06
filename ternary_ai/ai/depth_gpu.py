@@ -95,6 +95,36 @@ def normalize_depth(raw_depth: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(np.clip(normalized, 0.0, 1.0), dtype=np.float32)
 
 
+def _is_streamable_depth_pro(model: Any) -> bool:
+    """Return True if ``model`` matches Hugging Face ``DepthProForDepthEstimation`` submodules."""
+    dp_core = getattr(model, "depth_pro", None)
+    enc = getattr(dp_core, "encoder", None) if dp_core is not None else None
+    return bool(
+        enc is not None
+        and hasattr(enc, "patch_encoder")
+        and hasattr(enc, "image_encoder")
+        and hasattr(dp_core, "neck")
+        and hasattr(model, "fusion_stage")
+        and hasattr(model, "head")
+    )
+
+
+def _normalize_raw_depth_np(raw_np: np.ndarray, *, clip_outliers: bool) -> np.ndarray:
+    """Clip extreme depth-pro disparity outliers if requested and normalize to [0, 1]."""
+    if clip_outliers:
+        finite = raw_np[np.isfinite(raw_np)]
+        if finite.size > 0:
+            p_lo = float(np.percentile(finite, 0.5))
+            p_hi = float(np.percentile(finite, 99.5))
+            if p_hi > p_lo + 1e-6:
+                raw_np = np.clip(
+                    np.nan_to_num(raw_np, nan=p_lo, posinf=p_hi, neginf=p_lo),
+                    p_lo,
+                    p_hi,
+                )
+    return normalize_depth(raw_np)
+
+
 class GPUDepthEstimator:
     """Hugging Face Depth Anything V2 estimator targeting RTX 5070 CUDA with CPU fallback.
 
@@ -310,7 +340,12 @@ class GPUDepthEstimator:
 
         if tier in self._cpu_cache:
             model, processor, repo_id = self._cpu_cache.pop(tier)
-            if dev.startswith("cuda") and amp_dtype in (torch.float16, torch.bfloat16):
+            if dev.startswith("cuda") and tier == "ultra" and _is_streamable_depth_pro(model):
+                if amp_dtype in (torch.float16, torch.bfloat16):
+                    model.to(device="cpu", dtype=amp_dtype)
+                else:
+                    model.to(device="cpu")
+            elif dev.startswith("cuda") and amp_dtype in (torch.float16, torch.bfloat16):
                 model.to(device=dev, dtype=amp_dtype)
             else:
                 model.to(device=dev)
@@ -349,7 +384,11 @@ class GPUDepthEstimator:
         else:
             model = AutoModelForDepthEstimation.from_pretrained(source, **model_kwargs)
         model.eval()
-        if direct_amp:
+        # Keep HuggingFace Depth Pro on CPU in BF16/FP16 when running on CUDA and stream
+        # one submodule at a time to cut transient VRAM peak from ~6.3 GB to ~2.5-3.2 GB.
+        if direct_amp and tier == "ultra" and _is_streamable_depth_pro(model):
+            model.to(device="cpu", dtype=amp_dtype)
+        elif direct_amp:
             model.to(device=dev, dtype=amp_dtype)
         else:
             model.to(device=dev)
@@ -358,6 +397,177 @@ class GPUDepthEstimator:
         self._model = model
         self._active_quality = tier
         self._active_model_id = repo_id
+
+    def _run_depth_pro_streamed(
+        self,
+        pixel_values_cpu: Any,
+        *,
+        chunk_size: int = 5,
+    ) -> tuple[Any, float | None]:
+        """Execute Depth Pro via stage-wise GPU streaming + chunked ViT patch encoding."""
+        import math
+        import torch
+        import torch.nn.functional as F
+        from transformers.models.depth_pro import modeling_depth_pro as dp
+
+        model = self._model
+        dev = self._device
+        dtype = self._amp_dtype
+        assert model is not None and dev is not None and dtype is not None
+
+        pe = model.depth_pro.encoder.patch_encoder
+        ie = model.depth_pro.encoder.image_encoder
+        neck = model.depth_pro.neck
+        fusion = model.fusion_stage
+        head = model.head
+        use_fov = bool(getattr(model, "use_fov_model", False) and getattr(model, "fov_model", None) is not None)
+        fov_m = getattr(model, "fov_model", None)
+
+        pv = None
+        features_for_fov = None
+        pred_depth_cpu = None
+        fov_deg: float | None = None
+
+        try:
+            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=dtype):
+                pv = pixel_values_cpu.to(device=dev, dtype=dtype, non_blocking=True)
+
+                # Stage 1: Patch encoder (35 patches processed in micro-batches of `chunk_size`)
+                pe.to(device=dev, dtype=dtype)
+                bs, _nc, h, w = pv.shape
+                if min(pe.scaled_images_ratios) * min(h, w) < pe.config.patch_size:
+                    raise ValueError(
+                        f"Image size {h}x{w} is too small for Depth Pro patch_size={pe.config.patch_size}"
+                    )
+                scaled = [
+                    F.interpolate(pv, scale_factor=r, mode="bilinear", align_corners=False)
+                    for r in pe.scaled_images_ratios
+                ]
+                for i in range(pe.n_scaled_images):
+                    scaled[i] = dp.split_to_patches(
+                        scaled[i],
+                        patch_size=pe.config.patch_size,
+                        overlap_ratio=pe.scaled_images_overlap_ratios[i],
+                    )
+                n_per = [len(item) for item in scaled]
+                patches = torch.cat(scaled[::-1], dim=0)
+                del scaled
+
+                hook_indices = [hid + 1 for hid in pe.intermediate_hook_ids] if pe.n_intermediate_hooks > 0 else []
+                last_chunks: list[Any] = []
+                hook_chunks: list[list[Any]] = [[] for _ in hook_indices]
+                for start in range(0, patches.shape[0], max(1, int(chunk_size))):
+                    end = min(start + max(1, int(chunk_size)), patches.shape[0])
+                    enc = pe.model(patches[start:end], output_hidden_states=len(hook_indices) > 0)
+                    last_chunks.append(enc[0])
+                    if hook_indices:
+                        hs_tuple = enc[2]
+                        for hi, hidx in enumerate(hook_indices):
+                            hook_chunks[hi].append(hs_tuple[hidx])
+                    del enc
+                del patches
+                pe.to("cpu")
+
+                all_last = torch.cat(last_chunks, dim=0)
+                del last_chunks
+                splits = torch.split_with_sizes(all_last, n_per[::-1])[::-1]
+                del all_last
+
+                exp_v = dp.torch_int(math.log2(w / pe.out_size))
+                bh, bw = h // (2**exp_v), w // (2**exp_v)
+                patch_feats: list[Any] = []
+                for i in range(pe.n_scaled_images):
+                    pad = dp.torch_int(pe.merge_padding_value * (1.0 / pe.scaled_images_ratios[i]))
+                    patch_feats.append(
+                        dp.reconstruct_feature_maps(
+                            splits[i],
+                            batch_size=bs,
+                            padding=pad,
+                            output_size=(bh * (2**i), bw * (2**i)),
+                        )
+                    )
+                del splits
+                for i in range(pe.n_intermediate_hooks):
+                    hs_i = torch.cat(hook_chunks[i], dim=0)
+                    hook_chunks[i].clear()
+                    pad = dp.torch_int(pe.merge_padding_value * (1.0 / pe.scaled_images_ratios[-1]))
+                    patch_feats.append(
+                        dp.reconstruct_feature_maps(
+                            hs_i,
+                            batch_size=bs,
+                            padding=pad,
+                            output_size=(bh * (2 ** (pe.n_scaled_images - 1)), bw * (2 ** (pe.n_scaled_images - 1))),
+                        )
+                    )
+                    del hs_i
+
+                # Stage 2: Global image encoder
+                ie.to(device=dev, dtype=dtype)
+                img_enc = ie(pv, return_dict=True)
+                ie.to("cpu")
+                img_feat = img_enc.features if hasattr(img_enc, "features") else img_enc[1]
+                del img_enc
+                features = [img_feat, *patch_feats]
+                del patch_feats
+
+                # Stage 3: Neck -> streaming fusion_stage -> head
+                neck.to(device=dev, dtype=dtype)
+                neck_feats = list(neck(features))
+                neck.to("cpu")
+                del features
+                if use_fov:
+                    features_for_fov = neck_feats[0].detach().to("cpu")
+                else:
+                    pv = None
+                torch.cuda.empty_cache()
+
+                fusion.to(device=dev, dtype=dtype)
+                fused = None
+                for idx, layer in enumerate(fusion.intermediate):
+                    hs = neck_feats[idx]
+                    neck_feats[idx] = None
+                    fused = layer(hs) if fused is None else layer(fused, hs)
+                    del hs
+                hs_last = neck_feats[-1]
+                neck_feats[-1] = None
+                fused = fusion.final(fused, hs_last)
+                del hs_last, neck_feats
+                fusion.to("cpu")
+
+                head.to(device=dev, dtype=dtype)
+                pred_depth = head(fused)
+                del fused
+                pred_depth_cpu = pred_depth.detach().float().cpu()
+                del pred_depth
+                head.to("cpu")
+                torch.cuda.empty_cache()
+
+                # Stage 4: Optional FOV prediction head
+                if use_fov and fov_m is not None and pv is not None and features_for_fov is not None:
+                    fov_m.to(device=dev, dtype=dtype)
+                    fov_out = fov_m(
+                        pixel_values=pv,
+                        global_features=features_for_fov.to(device=dev, dtype=dtype),
+                    )
+                    fov_m.to("cpu")
+                    try:
+                        fv = float(fov_out.detach().float().cpu().reshape(-1)[0].item())
+                        if np.isfinite(fv) and 20.0 <= fv <= 115.0:
+                            fov_deg = round(fv, 2)
+                    except Exception:
+                        fov_deg = None
+                    del fov_out
+        finally:
+            for mod in (pe, ie, neck, fusion, head, fov_m):
+                if mod is not None:
+                    try:
+                        mod.to("cpu")
+                    except Exception:
+                        pass
+            del pv, features_for_fov
+            torch.cuda.empty_cache()
+
+        return pred_depth_cpu, fov_deg
 
     def estimate(
         self,
@@ -385,6 +595,50 @@ class GPUDepthEstimator:
             is_cuda = self._device.startswith("cuda")
             inputs = self._processor(images=pil_img, return_tensors="pt")
             use_amp = bool(is_cuda and self._amp_dtype in (torch.float16, torch.bfloat16))
+            is_depth_pro = (
+                "depthpro" in self._active_model_id.lower()
+                or "depthpro" in type(self._model).__name__.lower()
+            )
+            stream_depth_pro = bool(
+                is_cuda
+                and is_depth_pro
+                and self._amp_dtype in (torch.float16, torch.bfloat16)
+                and _is_streamable_depth_pro(self._model)
+            )
+
+            if stream_depth_pro:
+                torch.cuda.synchronize()
+                t0 = time.perf_counter()
+                pred_cpu, est_fov_deg = self._run_depth_pro_streamed(inputs["pixel_values"])
+                if pred_cpu.ndim == 3:
+                    pred_cpu = pred_cpu.unsqueeze(1)
+                elif pred_cpu.ndim == 2:
+                    pred_cpu = pred_cpu.unsqueeze(0).unsqueeze(0)
+                finite_mask = torch.isfinite(pred_cpu)
+                pred_min = float(pred_cpu[finite_mask].min().item()) if bool(finite_mask.any()) else 0.0
+                pred_max = float(pred_cpu[finite_mask].max().item()) if bool(finite_mask.any()) else 1.0
+                resized_cpu = F.interpolate(
+                    pred_cpu,
+                    size=(orig_h, orig_w),
+                    mode="bilinear",
+                    align_corners=False,
+                ).squeeze(0).squeeze(0)
+                if pred_max > pred_min:
+                    resized_cpu = resized_cpu.clamp(min=pred_min, max=pred_max)
+                raw_np = resized_cpu.numpy()
+                del inputs, pred_cpu, resized_cpu
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                depth_np = _normalize_raw_depth_np(raw_np, clip_outliers=True)
+                return DepthResult(
+                    depth=depth_np,
+                    inference_ms=round(elapsed_ms, 2),
+                    backend="pytorch-cuda-streamed",
+                    model_id=self._active_model_id,
+                    device=self._device_label,
+                    input_shape=(orig_h, orig_w),
+                    fov_deg=est_fov_deg,
+                )
+
             inputs = {
                 k: (
                     v.to(device=self._device, dtype=self._amp_dtype)
@@ -415,10 +669,6 @@ class GPUDepthEstimator:
                 # emit inverse-depth disparity (larger = nearer) directly in outputs.predicted_depth
                 # (DepthPro only converts to meters inside processor.post_process_depth_estimation).
                 # Do NOT invert predicted_depth again, or foreground/background depth reverses!
-                is_depth_pro = (
-                    "depthpro" in self._active_model_id.lower()
-                    or "depthpro" in type(self._model).__name__.lower()
-                )
                 pred_f = predicted_depth.float()
                 finite_mask = torch.isfinite(pred_f)
                 pred_min = float(pred_f[finite_mask].min().item()) if bool(finite_mask.any()) else 0.0
@@ -453,15 +703,7 @@ class GPUDepthEstimator:
             del inputs, outputs, predicted_depth, pred_f, resized
             if is_cuda and is_depth_pro:
                 torch.cuda.empty_cache()
-            if is_depth_pro:
-                # Clip extreme 0.5–99.5% disparity outliers without reversing near/far polarity
-                finite = raw_np[np.isfinite(raw_np)]
-                if finite.size > 0:
-                    p_lo = float(np.percentile(finite, 0.5))
-                    p_hi = float(np.percentile(finite, 99.5))
-                    if p_hi > p_lo + 1e-6:
-                        raw_np = np.clip(np.nan_to_num(raw_np, nan=p_lo, posinf=p_hi, neginf=p_lo), p_lo, p_hi)
-            depth_np = normalize_depth(raw_np)
+            depth_np = _normalize_raw_depth_np(raw_np, clip_outliers=is_depth_pro)
             backend = "pytorch-cuda" if is_cuda else "pytorch-cpu"
             return DepthResult(
                 depth=depth_np,

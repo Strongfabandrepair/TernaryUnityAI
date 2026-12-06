@@ -20,6 +20,7 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.0,
       discThreshold: 0.08,
       foreground: false,
+      fastPortrait: false,
       obliqueSynthesis: true,
       full360: false,
       ternary: true,
@@ -39,6 +40,7 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.25,
       discThreshold: 0.14,
       foreground: false,
+      fastPortrait: false,
       obliqueSynthesis: true,
       full360: false,
       ternary: true,
@@ -58,6 +60,7 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.05,
       discThreshold: 0.06,
       foreground: true,
+      fastPortrait: false,
       obliqueSynthesis: true,
       full360: true,
       ternary: true,
@@ -77,6 +80,7 @@ export const USE_CASE_PRESETS = {
       depthScale: 1.0,
       discThreshold: 0.10,
       foreground: false,
+      fastPortrait: false,
       obliqueSynthesis: true,
       full360: false,
       ternary: true,
@@ -219,6 +223,18 @@ export const HELP_ENTRIES = {
       "<strong>Keep OFF:</strong> Standard Two-Layer 2.5D parallax scenes where you orbit within ±65°.",
     ],
     tip: "Combines cleanly with Foreground Isolation to export standalone watertight 360° GLB/OBJ/PLY assets.",
+  },
+  fast_portrait: {
+    section: "mesh",
+    tag: "Low VRAM",
+    title: "Low-VRAM Fast Portrait (Depth-Anything-V2-Large)",
+    summary:
+      "Switches High-tier portrait depth from streamed Apple Depth Pro to compact Depth-Anything-V2-Large (~1.5 GB VRAM instead of Depth Pro peak) when other heavy GPU apps are running alongside Studio.",
+    cases: [
+      "<strong>Turn ON:</strong> While playing a GPU-heavy game, training models, or keeping Unity Editor + Blender open simultaneously on RTX 5070.",
+      "<strong>Keep OFF (Default):</strong> Uses streamed Apple Depth Pro for maximum 1536px hair/eyeglass edge fidelity and automatic lens FOV estimation.",
+    ],
+    tip: "Even with this OFF, Studio automatically protects against out-of-memory errors whenever free CUDA VRAM dips below 2.6 GB.",
   },
   ternary_codec: {
     section: "ternary",
@@ -431,6 +447,7 @@ function detectMatchingPreset() {
   const depth = parseFloat($("depth-scale")?.value ?? "1.5");
   const disc = parseFloat($("disc-threshold")?.value ?? "0.08");
   const fg = Boolean($("toggle-foreground")?.checked);
+  const fp = Boolean($("toggle-fast-portrait")?.checked);
   const ternary = Boolean($("toggle-ternary")?.checked);
   const ecc = Boolean($("toggle-ecc")?.checked);
 
@@ -442,6 +459,7 @@ function detectMatchingPreset() {
       Math.abs(depth - v.depthScale) < 0.01 &&
       Math.abs(disc - v.discThreshold) < 0.002 &&
       fg === v.foreground &&
+      fp === Boolean(v.fastPortrait) &&
       ternary === v.ternary &&
       ecc === v.ecc;
     if (match) return preset.id;
@@ -505,6 +523,7 @@ export function applyPreset(presetId) {
       }
     };
     setToggle("toggle-foreground", v.foreground);
+    if (typeof v.fastPortrait === "boolean") setToggle("toggle-fast-portrait", v.fastPortrait);
     if (typeof v.obliqueSynthesis === "boolean") setToggle("toggle-oblique", v.obliqueSynthesis);
     if (typeof v.full360 === "boolean") setToggle("toggle-full360", v.full360);
     setToggle("toggle-ternary", v.ternary);
@@ -904,6 +923,7 @@ function wireSettingsGuide() {
     "depth-scale",
     "disc-threshold",
     "toggle-foreground",
+    "toggle-fast-portrait",
     "toggle-oblique",
     "toggle-full360",
     "toggle-ternary",

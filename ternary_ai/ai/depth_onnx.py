@@ -141,6 +141,25 @@ def _ort_type_to_numpy(ort_type: str) -> np.dtype[Any]:
     return np.dtype(np.float32)
 
 
+def _is_xdna2_compatible_model(model_path: Path, model_key: str) -> bool:
+    """Return True if the resolved ONNX file/key is quantized or explicitly prepared for XDNA 2 NPU."""
+    name_low = f"{model_key} {model_path.name}".lower()
+    if "fp16" in name_low:
+        return False
+    return any(tok in name_low for tok in ("int8", "quantized", "xdna2", "a16w8", "a8w8", "bf16"))
+
+
+def _resolve_family_candidate_keys(model_key: str, profile: XDNA2QuantProfile) -> list[str]:
+    """Build candidate cache keys preserving the requested model family (e.g. Base vs Small)."""
+    if "base" in model_key.lower() and "base" not in profile.model_key.lower():
+        if profile.name == "xdna2_int8_a16w8":
+            return ["depth-v2-base-onnx-xdna2-a16w8", "depth-v2-base-onnx-int8", model_key]
+        if profile.name == "xdna2_int8_a8w8":
+            return ["depth-v2-base-onnx-int8", model_key]
+        return [model_key]
+    return [profile.model_key, *profile.fallback_model_keys, model_key]
+
+
 class ONNXDepthEstimator:
     """Edge-ready Depth Anything V2 Small estimator backed by ONNX Runtime.
 
@@ -216,6 +235,8 @@ class ONNXDepthEstimator:
             return self._explicit_model_path.name
         try:
             spec = get_model_spec(self.model_key)
+            if self._resolved_model_path is not None:
+                return f"{spec.repo_id}/onnx/{self._resolved_model_path.name}"
             return f"{spec.repo_id}/{spec.filename}" if spec.filename else spec.repo_id
         except KeyError:
             return self.model_key
@@ -249,9 +270,9 @@ class ONNXDepthEstimator:
                 raise FileNotFoundError(f"ONNX model file not found: {self._explicit_model_path}")
             model_file = self._explicit_model_path
         else:
-            # Prefer a cached model matching the active XDNA 2 profile before falling back to model_key
+            # Prefer a cached model matching the requested model family + XDNA 2 profile
             model_file = None
-            candidate_keys = [profile.model_key, *profile.fallback_model_keys, self.model_key]
+            candidate_keys = _resolve_family_candidate_keys(self.model_key, profile)
             for ck in candidate_keys:
                 try:
                     cached = resolve_cached_model_path(ck, self.models_dir)
@@ -263,26 +284,64 @@ class ONNXDepthEstimator:
             if model_file is None:
                 model_file = ensure_model(self.model_key, self.models_dir)
 
+        effective_pref = self.preferred_provider
+        is_xdna2_ready_model = _is_xdna2_compatible_model(model_file, self.model_key)
+
         providers, available = select_onnx_providers(
-            preferred=self.preferred_provider,
+            preferred=effective_pref,
             cache_dir=self.cache_dir,
             xdna2_profile=profile.name,
             vaip_config_path=self.vaip_config_path,
             model_key=self.model_key,
         )
+        # If the selected ONNX graph is unquantized FP16/FP32 and user didn't force VitisAI,
+        # avoid sending unquantized FP16 graphs through VAIP when DirectML is available.
+        if effective_pref is None and not is_xdna2_ready_model and "DmlExecutionProvider" in available:
+            providers = [
+                p
+                for p in providers
+                if (p[0] if isinstance(p, tuple) else p) != "VitisAIExecutionProvider"
+            ]
         self._available_providers = available
 
         sess_opts = ort.SessionOptions()
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        if "VitisAIExecutionProvider" in available:
+        will_try_vitis = any(
+            (p[0] if isinstance(p, tuple) else p) == "VitisAIExecutionProvider"
+            for p in providers
+        )
+        if will_try_vitis:
             apply_xdna2_session_options(sess_opts, profile)
 
         logger.info("Loading ONNX depth session %s with providers=%s (profile=%s)", model_file, providers, profile.name)
-        session = ort.InferenceSession(
-            str(model_file),
-            sess_options=sess_opts,
-            providers=providers,
-        )
+        try:
+            session = ort.InferenceSession(
+                str(model_file),
+                sess_options=sess_opts,
+                providers=providers,
+            )
+        except Exception as exc:
+            non_vitis = [
+                p
+                for p in providers
+                if (p[0] if isinstance(p, tuple) else p) != "VitisAIExecutionProvider"
+            ]
+            if will_try_vitis and non_vitis:
+                logger.warning(
+                    "VitisAIExecutionProvider init failed for %s (%s); falling back to %s.",
+                    model_file.name,
+                    exc,
+                    non_vitis,
+                )
+                fallback_opts = ort.SessionOptions()
+                fallback_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                session = ort.InferenceSession(
+                    str(model_file),
+                    sess_options=fallback_opts,
+                    providers=non_vitis,
+                )
+            else:
+                raise
 
         inp = session.get_inputs()[0]
         self._session = session

@@ -87,7 +87,16 @@ class EdgeWorkerState:
             self._depth_estimators["default"] = depth_estimator
         self._segmenter = segmenter
         self._depth_lock = asyncio.Lock()
-        self._segment_lock = self._depth_lock  # Serialize DirectML iGPU queue cleanly
+        try:
+            import onnxruntime as ort
+
+            has_vitis = "VitisAIExecutionProvider" in ort.get_available_providers()
+        except Exception:
+            has_vitis = False
+        # When XDNA 2 NPU handles depth and Radeon 890M DirectML handles BiRefNet segmentation,
+        # keep separate locks so both accelerators execute concurrently!
+        uses_vitis_for_depth = has_vitis and str(self.npu_profile).lower() != "fp16_dml"
+        self._segment_lock = asyncio.Lock() if uses_vitis_for_depth else self._depth_lock
         self.loaded_models: list[str] = []
         self.active_requests: int = 0
         self.jobs_completed: int = 0
@@ -98,11 +107,16 @@ class EdgeWorkerState:
         if "default" in self._depth_estimators:
             return self._depth_estimators["default"]
 
-        # Select Base ONNX FP16 for Balanced tier when cached on microdesktop,
-        # otherwise fall back cleanly to Small ONNX FP16.
+        # Select Base ONNX for Balanced tier when cached on microdesktop (INT8 XDNA2 or FP16),
+        # otherwise fall back cleanly to Small ONNX.
         want_base = (quality or "").lower() == "balanced"
-        base_onnx = self.models_dir / "depth-v2-base-onnx" / "onnx" / "model_fp16.onnx"
-        model_key = "depth-v2-base-onnx" if (want_base and base_onnx.is_file()) else "depth-v2-small-onnx"
+        base_candidates = (
+            self.models_dir / "depth-v2-base-onnx-xdna2-a16w8" / "onnx" / "model_xdna2_a16w8.onnx",
+            self.models_dir / "depth-v2-base-onnx-int8" / "onnx" / "model_quantized.onnx",
+            self.models_dir / "depth-v2-base-onnx" / "onnx" / "model_fp16.onnx",
+        )
+        has_base = want_base and any(p.is_file() and p.stat().st_size > 1024 for p in base_candidates)
+        model_key = "depth-v2-base-onnx" if has_base else "depth-v2-small-onnx"
 
         if model_key in self._depth_estimators:
             return self._depth_estimators[model_key]
@@ -138,6 +152,15 @@ class EdgeWorkerState:
         return self._segmenter
 
     def active_provider(self) -> str | None:
+        provs = [
+            str(getattr(est, "active_provider", ""))
+            for est in self._depth_estimators.values()
+            if getattr(est, "active_provider", None)
+        ]
+        if "VitisAIExecutionProvider" in provs:
+            return "VitisAIExecutionProvider"
+        if provs:
+            return provs[0]
         if self._depth_estimator is not None:
             prov = getattr(self._depth_estimator, "active_provider", None)
             if prov:
@@ -177,10 +200,11 @@ def create_edge_app(
             return
         async def _warm() -> None:
             try:
-                async with state._depth_lock:
-                    est = await asyncio.to_thread(state._get_or_init_depth_estimator, "balanced")
-                    dummy = np.zeros((64, 64, 3), dtype=np.uint8)
-                    await asyncio.to_thread(est.estimate, dummy)
+                dummy = np.zeros((64, 64, 3), dtype=np.uint8)
+                for tier in ("fast", "balanced"):
+                    async with state._depth_lock:
+                        est = await asyncio.to_thread(state._get_or_init_depth_estimator, tier)
+                        await asyncio.to_thread(est.estimate, dummy)
             except Exception:
                 pass
         asyncio.create_task(_warm())
@@ -213,6 +237,8 @@ def create_edge_app(
         data["last_inference_ms"] = state.last_inference_ms
         data["npu_profile"] = resolved_prof.name
         data["xdna2_ready"] = bool(xdna_env.get("xdna2_ready", False))
+        data["vitisai_available"] = bool(xdna_env.get("vitisai_provider_available", False))
+        data["ryzen_ai_install_path"] = xdna_env.get("ryzen_ai_install_path")
         data["supported_npu_profiles"] = xdna_env.get("supported_profiles", [])
         return data
 

@@ -171,6 +171,8 @@ def decide_model_routing(
     moge2_available: bool = False,
     gen3d_available: bool = False,
     depth_pro_available: bool = True,
+    fast_portrait: bool = False,
+    low_vram_guard: bool = False,
     primary_node_id: str = "cyberpowerpc",
     edge_node_id: str = "microdesktop",
 ) -> RoutingDecision:
@@ -269,7 +271,10 @@ def decide_model_routing(
         )
 
     # 5. Ultra OR Portrait at High/Ultra -> Apple Depth Pro (1536px metric depth + auto FOV + sharp hair)
-    if depth_pro_available and (quality == "ultra" or (detected == "portrait" and quality == "high")):
+    # Honor explicit fast_portrait toggle or automatic low-VRAM headroom guard by falling back
+    # to Depth-Anything-V2-Large (~1.5 GB VRAM) so concurrent GPU apps never hit VRAM ceiling.
+    bypass_depth_pro = bool(fast_portrait or low_vram_guard)
+    if depth_pro_available and not bypass_depth_pro and (quality == "ultra" or (detected == "portrait" and quality == "high")):
         parallel_edge = bool(
             edge_healthy
             and routing_policy == "auto"
@@ -288,9 +293,21 @@ def decide_model_routing(
             ),
         )
 
-    # 6. General GPU fallback -> Depth-Anything-V2 (Small / Base / Large)
+    # 6. General GPU fallback (or Fast-Portrait / Low-VRAM guard) -> Depth-Anything-V2
     tier_label = {"fast": "Small", "balanced": "Base", "high": "Large", "ultra": "Large"}.get(quality, "Base")
-    edge_seg = bool(edge_healthy and routing_policy == "auto" and (isolate_foreground or full_360 or has_snips))
+    edge_seg = bool(
+        edge_healthy
+        and routing_policy == "auto"
+        and (detected == "portrait" or isolate_foreground or full_360 or has_snips)
+    )
+    fallback_note = ""
+    if bypass_depth_pro and (quality == "ultra" or detected == "portrait"):
+        if fast_portrait and low_vram_guard:
+            fallback_note = " (fast-portrait low-VRAM mode + auto low-VRAM headroom guard)"
+        elif fast_portrait:
+            fallback_note = " (fast-portrait low-VRAM mode)"
+        else:
+            fallback_note = " (auto low-VRAM headroom guard)"
     return RoutingDecision(
         requested_scene=scene_preset,
         detected_scene=detected,
@@ -299,7 +316,7 @@ def decide_model_routing(
         primary_node=primary_node_id,
         edge_assist=edge_seg,
         reason=(
-            f"{scene_reason} → Depth-Anything-V2-{tier_label} on {primary_node_id} RTX 5070"
+            f"{scene_reason} → Depth-Anything-V2-{tier_label} on {primary_node_id} RTX 5070{fallback_note}"
             + (f" + parallel BiRefNet on {edge_node_id}" if edge_seg else "")
         ),
     )

@@ -339,21 +339,48 @@ def _cmd_quantize_npu(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args.config)
     models_dir = Path(args.models_dir) if args.models_dir else Path(cfg.models_dir)
     profile = get_xdna2_profile(args.profile)
+    base_model_key = getattr(args, "model", None) or "depth-v2-small-onnx-fp32"
 
     if args.input:
         src = Path(args.input)
     else:
-        src = ensure_model("depth-v2-small-onnx-fp32", models_dir)
+        src = ensure_model(base_model_key, models_dir)
 
     if args.output:
         dst = Path(args.output)
     else:
-        dst = models_dir / profile.model_key / "onnx" / f"model_{profile.name}.onnx"
+        family = "depth-v2-base-onnx" if "base" in base_model_key else "depth-v2-small-onnx"
+        suffix_map = {
+            "xdna2_int8_a16w8": "model_xdna2_a16w8.onnx",
+            "xdna2_int8_a8w8": "model_quantized.onnx",
+            "xdna2_bf16": "model_xdna2_bf16.onnx",
+        }
+        out_key = f"{family}-xdna2-a16w8" if profile.name == "xdna2_int8_a16w8" else (
+            f"{family}-int8" if profile.name == "xdna2_int8_a8w8" else f"{family}-xdna2-bf16"
+        )
+        dst = models_dir / out_key / "onnx" / suffix_map.get(profile.name, f"model_{profile.name}.onnx")
+
+    cal_imgs: list[Path] | None = None
+    cal_dir_raw = getattr(args, "calibration_dir", None)
+    cal_dirs = [Path(cal_dir_raw)] if cal_dir_raw else [
+        Path("examples/sample_scenes"),
+        Path(__file__).resolve().parents[1] / "examples" / "sample_scenes",
+    ]
+    for cd in cal_dirs:
+        if cd.is_dir():
+            found = [
+                p for p in sorted(cd.iterdir())
+                if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
+            ]
+            if found:
+                cal_imgs = found[:16]
+                break
 
     res = quantize_onnx_for_xdna2(
         src,
         dst,
         profile_name=profile.name,
+        calibration_images=cal_imgs,
         dry_run=args.dry_run,
     )
     print(json.dumps(res, indent=2))
@@ -452,8 +479,14 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["xdna2_int8_a16w8", "xdna2_int8_a8w8", "xdna2_bf16"],
         help="Target AMD XDNA 2 quantization profile",
     )
-    p_qnpu.add_argument("--input", default=None, help="Input ONNX path (defaults to cached depth-v2-small-onnx-fp32)")
+    p_qnpu.add_argument(
+        "--model",
+        default="depth-v2-small-onnx-fp32",
+        help="Source ONNX registry key to download/quantize (when --input is omitted)",
+    )
+    p_qnpu.add_argument("--input", default=None, help="Input ONNX path (overrides --model)")
     p_qnpu.add_argument("--output", default=None, help="Output quantized ONNX path")
+    p_qnpu.add_argument("--calibration-dir", default=None, help="Optional folder of calibration images")
     p_qnpu.add_argument("--models-dir", default=None)
     p_qnpu.add_argument("--dry-run", action="store_true", help="Generate VAIP config & profile manifest without quantizing weights")
     p_qnpu.set_defaults(func=_cmd_quantize_npu)

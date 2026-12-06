@@ -308,11 +308,17 @@ def test_xdna2_profiles_vaip_config_and_provider_options(tmp_path: Path) -> None
             cache_dir=tmp_path / "vcache",
             xdna2_profile="xdna2_bf16",
         )
+        providers_int8, _ = select_onnx_providers(
+            cache_dir=tmp_path / "vcache_int8",
+            xdna2_profile="xdna2_int8_a16w8",
+        )
     assert providers[0][0] == "VitisAIExecutionProvider"
     v_opts = providers[0][1]
-    assert v_opts["target"] == "XDNA2"
+    assert v_opts["target"] == "VAIML"
     assert "xdna2_bf16" in v_opts["cacheKey"]
     assert Path(v_opts["config_file"]).is_file()
+    assert providers_int8[0][0] == "VitisAIExecutionProvider"
+    assert providers_int8[0][1]["target"] == "X2"
 
     # Dry-run quantization manifest generation + BF16 native non-INT8 path + calibration reader
     dummy_onnx = tmp_path / "base.onnx"

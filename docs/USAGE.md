@@ -36,6 +36,7 @@ Then open **`http://localhost:8080`** (or `http://cyberpowerpc:8080` from any ma
   * **Depth Relief Scale** (`0.3`–`3.5`, default `1.00`): Calibrated Z-axis relief in inverse-depth (`1/Z`) camera space (`1.00` produces natural proportions for portraits and rooms).
   * **Edge Separation / Discontinuity Culling Threshold** (`0.01`–`0.25`, default `0.08`): Sensitivity of the `{-1, 0, +1}` balanced-ternary cliff classifier. Lower values slice silhouettes more aggressively; higher values keep surfaces fused.
   * **Foreground Isolation**: Enables `RMBG-1.4` / `BiRefNet` / saliency alpha matting to remove the background completely (executes in parallel on `microdesktop` under `auto` + `high`/`balanced`).
+  * **Low-VRAM Fast Portrait**: Optional toggle (`fast_portrait=true`) routing `portrait` / `ultra` jobs directly to `Depth-Anything-V2-Large` (+ parallel `microdesktop` BiRefNet) instead of streamed Apple Depth Pro when running other GPU-intensive apps concurrently; also engages automatically if free RTX VRAM drops below `2,600 MB`.
   * **Ternary 5-Trit/Byte Codec** & **Ternary SECDED ECC**: Computes live BitNet b1.58-style quantized depth transport compression ratio, PSNR (dB), and optional GF(3) error correction.
 * **5 Interactive Inspection Tabs & One-Click Exports**:
   1. **3D Mesh Viewport**: Interactive Three.js PBR `.glb` viewer framed on the exact optical axis (`camera_z` / `fov_deg`) with neutral **Studio** lighting (`NeutralToneMapping`) by default—cycle `Studio → Ternary Neon → Daylight`, Left-drag Orbit, Right-drag Pan, Scroll Zoom, Auto-Rotate, Wireframe overlay, Camera Reset, and live vertex/face/culled counts.
@@ -130,6 +131,8 @@ Registered model keys (`ternary_ai/ai/models.py`):
 | `depth-v2-small-onnx` | `onnx-community/depth-anything-v2-small` (`model_fp16.onnx`) | ONNX | ~50 MB | Apache-2.0 | Edge worker (`microdesktop`) & fast previews |
 | `depth-v2-small-onnx-fp32` | `onnx-community/depth-anything-v2-small` (`model.onnx`) | ONNX | ~99 MB | Apache-2.0 | Universal CPU/ONNX fallback |
 | `depth-v2-small-onnx-int8` | `onnx-community/depth-anything-v2-small` (`model_quantized.onnx`) | ONNX | ~27 MB | Apache-2.0 | Low-RAM edge / XDNA 2 NPU |
+| `depth-v2-base-onnx-xdna2-a16w8` | Local quantized (`ternary-ai quantize-npu --model depth-v2-base-onnx-fp32`) | ONNX QDQ | ~99 MB | CC-BY-NC-4.0 | XDNA 2 `A16W8` Base cache |
+| `depth-v2-base-onnx-int8` | Local quantized (`ternary-ai quantize-npu --model depth-v2-base-onnx-fp32 --profile xdna2_int8_a8w8`) | ONNX QDQ | ~99 MB | CC-BY-NC-4.0 | XDNA 2 `A8W8` Base cache |
 | `depth-v2-small-hf` | `depth-anything/Depth-Anything-V2-Small-hf` | PyTorch | ~99 MB | Apache-2.0 | `fast` tier on GPU/CPU |
 | `depth-v2-base-hf` | `depth-anything/Depth-Anything-V2-Base-hf` | PyTorch | ~390 MB | CC-BY-NC-4.0 | `balanced` tier on RTX 5070 |
 | `depth-v2-large-hf` | `depth-anything/Depth-Anything-V2-Large-hf` | PyTorch | ~1.34 GB | CC-BY-NC-4.0 | `high` studio tier on RTX 5070 (BF16/FP16) |
@@ -148,13 +151,13 @@ Executes `TernaryALU` throughput, `TernaryECCMemory` SECDED single-trit correcti
 Evaluate mesh continuity (`largest_component_ratio`, `edge_stretch_ratio`, `depth_jump_spikes`, `bg_pullthrough_ratio`, `hole_and_clip_rate`), depth/normal/ternary codec fidelity, peak NVML VRAM headroom, routing policy determinism, export reliability, and Studio UI checks end-to-end against a running server (`http://127.0.0.1:8080`):
 ```powershell
 # Fast inner-loop proxy pass (sample + 1024px portrait proxy)
-.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 2 --fast-proxy --out reports/proxy_002.json
+.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 3 --fast-proxy --out reports/proxy_003.json
 
 # Full high-tier verification across all sample scenes + portrait fixture
-.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 2 --tier high --mode portrait --scenes all --out reports/iter_002.json
+.\.venv\Scripts\python.exe scripts/bench_loop.py --iter 3 --tier high --mode portrait --scenes all --out reports/iter_003.json
 
 # Compare score deltas between iterations
-.\.venv\Scripts\python.exe scripts/mesh_metrics.py --baseline reports/iter_000.json --candidate reports/iter_002.json
+.\.venv\Scripts\python.exe scripts/mesh_metrics.py --baseline reports/iter_002.json --candidate reports/iter_003.json
 ```
 
 ---

@@ -149,6 +149,7 @@ def _discover_ryzen_ai_paths() -> tuple[str | None, str | None, str | None]:
         # Check standard Windows Ryzen AI Software install paths
         for cand in (
             Path(r"C:\Program Files\RyzenAI"),
+            Path(r"C:\Program Files\AMD RyzenAI"),
             Path(r"C:\RyzenAI"),
         ):
             if cand.is_dir():
@@ -160,9 +161,9 @@ def _discover_ryzen_ai_paths() -> tuple[str | None, str | None, str | None]:
     if xclbin_path and not Path(xclbin_path).is_file():
         xclbin_path = None
     if xclbin_path is None and install_dir:
-        # Prefer Strix Point / XDNA 2 4x4/4x8 xclbin when present
+        # Only match Strix Point / XDNA 2 xclbins (never legacy Phoenix XDNA 1 xclbins!)
         base = Path(install_dir)
-        for pattern in ("**/*stx*.xclbin", "**/*xdna2*.xclbin", "**/*.xclbin"):
+        for pattern in ("**/*stx*.xclbin", "**/*xdna2*.xclbin"):
             matches = sorted(base.glob(pattern))
             if matches:
                 xclbin_path = str(matches[0])
@@ -302,7 +303,9 @@ def build_vitisai_provider_options(
         "config_file": str(cfg_file),
         "cacheDir": str(cache_root),
         "cacheKey": cache_key,
-        "target": "XDNA2",
+        "cache_dir": str(cache_root),
+        "cache_key": cache_key,
+        "target": "VAIML" if profile.vaip_precision_mode == "BF16_NATIVE" else "X2",
         "ai_analyzer_visualization": False,
         "ai_analyzer_profiling": False,
     }
@@ -388,6 +391,53 @@ class XDNA2CalibrationDataReader:
         self._iter = iter(self._samples)
 
 
+def _freeze_onnx_static_input_shape(
+    src: Path,
+    dst: Path,
+    input_hw: tuple[int, int],
+) -> Path:
+    """Fix symbolic/dynamic NCHW batch, height, and width dims to static [1, 3, H, W] for VAIP."""
+    try:
+        import onnx  # type: ignore[import-untyped]
+        from onnx import shape_inference  # type: ignore[import-untyped]
+
+        model = onnx.load(str(src))
+        target_dims = [1, 3, int(input_hw[0]), int(input_hw[1])]
+        changed = False
+        for vi in model.graph.input:
+            tt = vi.type.tensor_type
+            if not tt.HasField("shape"):
+                continue
+            dims = tt.shape.dim
+            if len(dims) == 4:
+                for idx, val in enumerate(target_dims):
+                    if not dims[idx].HasField("dim_value") or dims[idx].dim_value != val:
+                        dims[idx].ClearField("dim_param")
+                        dims[idx].dim_value = val
+                        changed = True
+        if not changed:
+            return src
+        try:
+            model = shape_inference.infer_shapes(model)
+        except Exception:
+            pass
+        onnx.save(model, str(dst))
+        return dst
+    except Exception:
+        return src
+
+
+def _find_conv_transpose_node_names(model_path: Path) -> list[str]:
+    """Return node names of ConvTranspose ops excluded from QDQ quantization for VAIP XIR compatibility."""
+    try:
+        import onnx  # type: ignore[import-untyped]
+
+        model = onnx.load(str(model_path), load_external_data=False)
+        return [n.name for n in model.graph.node if n.op_type == "ConvTranspose" and n.name]
+    except Exception:
+        return []
+
+
 def quantize_onnx_for_xdna2(
     input_onnx_path: Path | str,
     output_onnx_path: Path | str,
@@ -399,7 +449,7 @@ def quantize_onnx_for_xdna2(
     """Quantize / prepare an ONNX depth model for native AMD XDNA 2 NPU execution.
 
     - For ``xdna2_int8_a16w8`` and ``xdna2_int8_a8w8``: runs static QDQ quantization via
-      AMD Quark (``quark.onnx``) when installed, or ``onnxruntime.quantization.quantize_static``
+      AMD Quark (``quark.onnx``) when functional, or ``onnxruntime.quantization.quantize_static``
       with ``QuantFormat.QDQ`` and a real ``XDNA2CalibrationDataReader``.
     - For ``xdna2_bf16``: converts weights/activations to native BFloat16 (never INT8!)
       and emits a BF16 VAIP config + sidecar manifest.
@@ -458,12 +508,17 @@ def quantize_onnx_for_xdna2(
         manifest["manifest_path"] = str(manifest_path)
         return manifest
 
+    # Freeze dynamic spatial/batch dimensions to static [1, 3, H, W] for XDNA 2 VAIP compiler
+    static_tmp = dst.parent / f".static_{src.name}"
+    quant_input = _freeze_onnx_static_input_shape(src, static_tmp, profile.static_input_hw)
+    manifest["static_shape_frozen"] = bool(quant_input != src)
+
     # Inspect input tensor name dynamically for CalibrationDataReader
     input_name = "pixel_values"
     try:
         import onnxruntime as ort  # type: ignore[import-untyped]
 
-        tmp_sess = ort.InferenceSession(str(src), providers=["CPUExecutionProvider"])
+        tmp_sess = ort.InferenceSession(str(quant_input), providers=["CPUExecutionProvider"])
         inputs = tmp_sess.get_inputs()
         if inputs:
             input_name = inputs[0].name
@@ -477,49 +532,61 @@ def quantize_onnx_for_xdna2(
     )
     manifest["calibration_samples"] = len(cal_reader._samples)
 
-    # 1. Prefer AMD Quark ONNX static QDQ quantizer (official AMD Ryzen AI XDNA 2 toolchain)
     try:
-        from quark.onnx import Config, ModelQuantizer, QuantizationConfig  # type: ignore[import-untyped]
-
-        q_cfg = QuantizationConfig(
-            calibrate_method="MinMax",
-            quant_format="QDQ",
-            activation_type="QUInt16" if profile.activation_dtype == "uint16" else "QUInt8",
-            weight_type="QInt8",
-            per_channel=profile.per_channel_weights,
-        )
-        quantizer = ModelQuantizer(Config(global_quant_config=q_cfg))
-        quantizer.quantize_model(str(src), str(dst), calibration_data_reader=cal_reader)
-        manifest["quantizer_backend"] = "amd-quark-onnx-qdq"
-        manifest["quantized"] = True
-    except ImportError:
-        # 2. Fallback: onnxruntime.quantization.quantize_static with explicit QuantFormat.QDQ
+        # 1. Prefer AMD Quark ONNX static QDQ quantizer (official AMD Ryzen AI XDNA 2 toolchain)
         try:
-            from onnxruntime.quantization import (  # type: ignore[import-untyped]
-                QuantFormat,
-                QuantType,
-                quantize_static,
-            )
+            from quark.onnx import Config, ModelQuantizer, QuantizationConfig  # type: ignore[import-untyped]
 
-            act_type = QuantType.QUInt16 if profile.activation_dtype == "uint16" else QuantType.QUInt8
-            w_type = QuantType.QInt8 if profile.weight_dtype == "int8" else QuantType.QUInt8
-            quantize_static(
-                model_input=str(src),
-                model_output=str(dst),
-                calibration_data_reader=cal_reader,
-                quant_format=QuantFormat.QDQ,
-                activation_type=act_type,
-                weight_type=w_type,
+            q_cfg = QuantizationConfig(
+                calibrate_method="MinMax",
+                quant_format="QDQ",
+                activation_type="QUInt16" if profile.activation_dtype == "uint16" else "QUInt8",
+                weight_type="QInt8",
                 per_channel=profile.per_channel_weights,
             )
-            manifest["quantizer_backend"] = "onnxruntime-static-qdq"
+            quantizer = ModelQuantizer(Config(global_quant_config=q_cfg))
+            quantizer.quantize_model(str(quant_input), str(dst), calibration_data_reader=cal_reader)
+            manifest["quantizer_backend"] = "amd-quark-onnx-qdq"
             manifest["quantized"] = True
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(
-                f"Neither AMD Quark (`quark.onnx`) nor `onnxruntime.quantization.quantize_static` "
-                f"could quantize {src.name} for profile {profile.name!r}: {exc}. Install AMD Ryzen AI "
-                f"Quark or `pip install onnx`, or run with --dry-run to emit VAIP config."
-            ) from exc
+        except Exception as quark_exc:  # noqa: BLE001
+            logger.debug("AMD Quark unavailable or skipped (%s); using ORT static QDQ.", quark_exc)
+            # 2. Fallback: onnxruntime.quantization.quantize_static with explicit QuantFormat.QDQ
+            try:
+                from onnxruntime.quantization import (  # type: ignore[import-untyped]
+                    QuantFormat,
+                    QuantType,
+                    quantize_static,
+                )
+
+                cal_reader.rewind()
+                excluded_nodes = _find_conv_transpose_node_names(quant_input)
+                act_type = QuantType.QUInt16 if profile.activation_dtype == "uint16" else QuantType.QUInt8
+                w_type = QuantType.QInt8 if profile.weight_dtype == "int8" else QuantType.QUInt8
+                quantize_static(
+                    model_input=str(quant_input),
+                    model_output=str(dst),
+                    calibration_data_reader=cal_reader,
+                    quant_format=QuantFormat.QDQ,
+                    activation_type=act_type,
+                    weight_type=w_type,
+                    per_channel=profile.per_channel_weights,
+                    nodes_to_exclude=excluded_nodes or None,
+                )
+                manifest["quantizer_backend"] = "onnxruntime-static-qdq"
+                manifest["excluded_nodes"] = excluded_nodes
+                manifest["quantized"] = True
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeError(
+                    f"Neither AMD Quark (`quark.onnx`) nor `onnxruntime.quantization.quantize_static` "
+                    f"could quantize {src.name} for profile {profile.name!r}: {exc}. Install AMD Ryzen AI "
+                    f"Quark or `pip install onnx`, or run with --dry-run to emit VAIP config."
+                ) from exc
+    finally:
+        if static_tmp.is_file():
+            try:
+                static_tmp.unlink()
+            except Exception:
+                pass
 
     if dst.is_file():
         digest = hashlib.sha256(dst.read_bytes()).hexdigest()
