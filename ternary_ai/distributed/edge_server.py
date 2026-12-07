@@ -252,6 +252,7 @@ def create_edge_app(
         quality: str = Form(default="fast"),
         ternary_compress: bool = Form(default=False),
         ternary_ecc: bool = Form(default=False),
+        stream_mode: str = Form(default="legacy"),
     ) -> EdgeInferenceResponse:
         raw = await file.read()
         rgb = _decode_upload_rgb(raw)
@@ -284,6 +285,27 @@ def create_edge_app(
         )
 
         if ternary_compress:
+            if str(stream_mode).lower() == "hybrid":
+                from ternary_ai.ternary_core.quantizer import encode_depth_hybrid_stream
+
+                encoded = await asyncio.to_thread(
+                    encode_depth_hybrid_stream, depth, use_ecc=ternary_ecc
+                )
+                payload_b64 = str(encoded["payload_b64"])
+                ternary_meta = {k: v for k, v in encoded.items() if k != "payload_b64"}
+                return EdgeInferenceResponse(
+                    task="depth",
+                    node_hostname=metrics.hostname,
+                    provider=provider,
+                    model_id=model_id,
+                    inference_ms=round(est_ms, 2),
+                    width=w,
+                    height=h,
+                    encoding="hybrid_f16_ternary",
+                    payload_b64=payload_b64,
+                    ternary_meta=ternary_meta,
+                )
+
             from ternary_ai.ternary_core.quantizer import encode_depth_ternary
 
             encoded = await asyncio.to_thread(

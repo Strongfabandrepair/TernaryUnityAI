@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=2.3.4" />
+  <link rel="stylesheet" href="/static/styles.css?v=2.3.5" />
   <script type="importmap">
     {
       "imports": {
@@ -199,7 +199,7 @@
         </div>
         <div class="meter">
           <div class="meter-label">
-            <span>RAM (16 GB)</span>
+            <span>RAM</span>
             <span id="edge-ram-val">—</span>
           </div>
           <div class="meter-track"><div class="meter-fill fill-violet" id="edge-ram-bar" style="width:0%"></div></div>
@@ -357,6 +357,11 @@
           <div class="control-hint preset-status-hint" id="preset-status-hint">
             Pick a preset above to auto-tune every slider for your photo type.
           </div>
+          <div class="preset-actions-row">
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-save-preset" title="Save your current sliders and toggles as a reusable custom profile">+ Save Custom</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="btn-run-sweep" title="Run a quick 3-point Edge Separation comparison sweep on the loaded image">Edge Sweep (3&times;)</button>
+          </div>
+          <div class="custom-presets-row" id="custom-presets-row"></div>
         </div>
 
         <!-- Task-Aware Scene Mode (Auto Model Router) -->
@@ -507,6 +512,20 @@
           <div class="toggle-item">
             <div class="toggle-info">
               <div class="toggle-title-row">
+                <label class="toggle-title-label" for="toggle-auto-repair"><strong>Pre-Export Auto-Repair</strong></label>
+                <button type="button" class="help-btn" data-help="auto_repair" aria-label="Explain Pre-Export Auto-Repair" title="What does Pre-Export Auto-Repair fix?">?</button>
+              </div>
+              <small>Closes micro-tears, removes zero-area faces &amp; smooths rims before export</small>
+            </div>
+            <label class="toggle-switch-wrap">
+              <input type="checkbox" id="toggle-auto-repair" name="auto_repair" checked />
+              <span class="toggle-switch"></span>
+            </label>
+          </div>
+
+          <div class="toggle-item">
+            <div class="toggle-info">
+              <div class="toggle-title-row">
                 <label class="toggle-title-label" for="toggle-ternary"><strong>Ternary 5-Trit/Byte Codec</strong></label>
                 <button type="button" class="help-btn" data-help="ternary_codec" aria-label="Explain Ternary 5-Trit/Byte Codec" title="What does the Ternary Codec do?">?</button>
               </div>
@@ -555,6 +574,7 @@
         <div id="jobs-list" class="jobs-list">
           <div class="empty-note">Run a sample or drop an image to generate your first 3D mesh.</div>
         </div>
+        <div id="job-diff-box" class="job-diff-box" hidden></div>
       </section>
     </aside>
 
@@ -660,8 +680,11 @@
 
             <div class="viewport-hud-top">
               <div class="hud-chip" id="hud-job-badge">No mesh loaded</div>
+              <div class="hud-chip hud-health-badge" id="hud-health-badge" hidden>Manifold OK</div>
               <div class="hud-chip" id="hud-mesh-stats">Vertices: — &bull; Faces: — &bull; Culled: —</div>
             </div>
+
+            <div class="vp-integrity-legend" id="vp-integrity-legend" hidden></div>
 
             <div class="viewport-controls">
               <button type="button" class="vp-btn active" id="vp-rotate" title="Gently spin the 3D model automatically (turn off to inspect a fixed angle)">
@@ -671,6 +694,10 @@
               <button type="button" class="vp-btn" id="vp-wireframe" title="Show the underlying 3D triangle grid so you can inspect mesh smoothness">
                 <svg class="vp-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><polygon points="9,2.2 15.2,5.8 15.2,12.2 9,15.8 2.8,12.2 2.8,5.8" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M2.8 5.8 15.2 12.2M15.2 5.8 2.8 12.2M9 2.2v13.6" stroke="currentColor" stroke-width="1.2" opacity="0.8"/></svg>
                 <span>Wireframe</span>
+              </button>
+              <button type="button" class="vp-btn" id="vp-integrity" title="Inspect open boundary loops (amber), non-manifold edges (crimson), and seams (cyan)">
+                <svg class="vp-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 2"/><path d="M6.2 9.2 8.2 11.2 12 7.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Integrity</span>
               </button>
               <button type="button" class="vp-btn" id="vp-lighting" title="Cycle between Studio, Atelier Rim, and Daylight 3D lighting rigs">
                 <svg class="vp-svg" viewBox="0 0 18 18" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="3.2" stroke="currentColor" stroke-width="1.5"/><path d="M9 2.5v1.6M9 13.9v1.6M2.5 9h1.6M13.9 9h1.6M4.4 4.4l1.1 1.1M12.5 12.5l1.1 1.1M13.6 4.4l-1.1 1.1M5.5 12.5l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -759,12 +786,28 @@
         <!-- Tab 3: PBR Normal Map -->
         <div class="tab-pane" id="pane-normal">
           <div class="pane-explainer">
-            <strong>What you're seeing:</strong> A surface-angle map used by 3D engines (Unity, Quest 3, Blender) so virtual lights catch fine facial contours and textures realistically.
+            <strong>What you're seeing:</strong> A surface-angle map used by 3D engines (Unity, Quest 3, Blender) so virtual lights catch fine facial contours and textures realistically. Boost Gain or switch modes below for inspection without altering exported files.
+          </div>
+          <div class="normal-inspect-bar">
+            <div class="normal-ctrl-group">
+              <label for="normal-gain">Preview Gain <span id="normal-gain-val">1.0&times;</span></label>
+              <input type="range" id="normal-gain" name="normal_gain" min="1.0" max="5.0" step="0.2" value="1.0" />
+            </div>
+            <div class="normal-ctrl-group">
+              <span class="normal-bar-label" id="label-normal-mode">View</span>
+              <div class="segmented normal-seg" id="normal-mode-seg" role="group" aria-labelledby="label-normal-mode">
+                <button type="button" class="seg-btn active" data-mode="tangent">Tangent-Space</button>
+                <button type="button" class="seg-btn" data-mode="lit">Lit Relief</button>
+                <button type="button" class="seg-btn" data-mode="world">Slope Map</button>
+              </div>
+            </div>
+            <span class="normal-dynamic-stats" id="normal-dynamic-stats">Awaiting normal map...</span>
           </div>
           <div class="single-inspect">
             <figure class="inspect-frame">
               <figcaption>Analytical Tangent-Space PBR Normal Map</figcaption>
               <img id="img-normal" alt="Tangent-space normal map" />
+              <canvas id="canvas-normal-inspect" class="normal-inspect-canvas" hidden></canvas>
               <div class="img-placeholder" id="ph-normal">Run reconstruction to inspect</div>
             </figure>
           </div>
@@ -969,8 +1012,9 @@
     </div>
   </section>
 
-  <script type="module" src="/static/app.js?v=2.3.4"></script>
-  <script type="module" src="/static/settings-guide.js?v=2.3.4"></script>
-  <script type="module" src="/static/snip-tool.js?v=2.3.4"></script>
+  <script type="module" src="/static/inspector-tools.js?v=2.3.5"></script>
+  <script type="module" src="/static/app.js?v=2.3.5"></script>
+  <script type="module" src="/static/settings-guide.js?v=2.3.5"></script>
+  <script type="module" src="/static/snip-tool.js?v=2.3.5"></script>
 </body>
 </html>

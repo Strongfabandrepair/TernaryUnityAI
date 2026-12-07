@@ -43,6 +43,8 @@ from ternary_ai.distributed.schemas import (
     ReconstructResponse,
     SnipRegion,
 )
+from ternary_ai.plugins.hooks import PipelineHookRegistry
+from ternary_ai.presets import PresetProfile, PresetStore
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -187,13 +189,19 @@ def create_app(
         on_state_change=_on_node_change,
     )
 
+    hook_registry = PipelineHookRegistry()
+    preset_store = PresetStore()
+
     job_scheduler = scheduler or DistributedScheduler(
         settings=cfg,
         registry=node_registry,
         event_callback=_on_job_event,
+        hook_registry=hook_registry,
     )
-    if scheduler is not None and job_scheduler._event_callback is None:
-        job_scheduler._event_callback = _on_job_event
+    if scheduler is not None:
+        if job_scheduler._event_callback is None:
+            job_scheduler._event_callback = _on_job_event
+        hook_registry = getattr(job_scheduler, "hook_registry", hook_registry)
 
     zmq_bridge: LegacyZMQBridge | None = None
     if bool(getattr(cfg, "enable_zmq", False)):
@@ -238,6 +246,8 @@ def create_app(
     app.state.scheduler = job_scheduler
     app.state.hub = hub
     app.state.zmq_bridge = zmq_bridge
+    app.state.hooks = hook_registry
+    app.state.presets = preset_store
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -324,6 +334,44 @@ def create_app(
             "profiles": list_xdna2_profiles(),
         }
 
+    # ── Presets, Custom Profiles & Lifecycle Hooks ──────────────────────────
+
+    @app.get("/api/v1/presets")
+    async def api_list_presets() -> dict[str, Any]:
+        return {"presets": [p.model_dump() for p in app.state.presets.list_presets()]}
+
+    @app.post("/api/v1/presets")
+    async def api_save_preset(profile: PresetProfile = Body(...)) -> dict[str, Any]:
+        try:
+            saved = app.state.presets.save_custom(profile)
+            return {"status": "ok", "preset": saved.model_dump()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/presets/{preset_id}")
+    async def api_delete_preset(preset_id: str) -> dict[str, Any]:
+        try:
+            deleted = app.state.presets.delete_custom(preset_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Custom preset '{preset_id}' not found")
+        return {"status": "deleted", "preset_id": preset_id}
+
+    @app.post("/api/v1/presets/diff")
+    async def api_diff_preset(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        preset_id = str(body.get("preset_id") or "portrait")
+        params = body.get("params") if isinstance(body.get("params"), dict) else {}
+        try:
+            diff = app.state.presets.diff_params(preset_id, params)
+            return diff.model_dump()
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/v1/hooks")
+    async def api_list_hooks() -> dict[str, Any]:
+        return {"hooks": app.state.hooks.list_hooks()}
+
     # ── Reconstruction & Batch Endpoints ─────────────────────────────────────
 
     @app.post("/api/v1/reconstruct", response_model=ReconstructResponse)
@@ -341,6 +389,8 @@ def create_app(
         fast_portrait: bool = Form(default=False),
         oblique_synthesis: bool = Form(default=True),
         full_360: bool = Form(default=False),
+        auto_repair: bool = Form(default=True),
+        preset_id: str | None = Form(default=None),
         snip_regions: str | None = Form(default=None),
         snip_smart_snap: bool = Form(default=True),
         ternary_compress: bool = Form(default=True),
@@ -371,6 +421,8 @@ def create_app(
             fast_portrait=fast_portrait,
             oblique_synthesis=oblique_synthesis,
             full_360=full_360,
+            auto_repair=auto_repair,
+            preset_id=preset_id,
             snip_regions=parsed_snips,
             snip_smart_snap=snip_smart_snap,
             ternary_compress=ternary_compress,
@@ -445,6 +497,30 @@ def create_app(
             ternary_ecc=ternary_ecc,
         )
         return await job_scheduler.reconstruct_batch(items, req)
+
+    @app.post("/api/v1/sweep", response_model=BatchResult)
+    async def api_sweep(
+        file: UploadFile = File(...),
+        base_request: str | None = Form(default=None),
+        variants: str = Form(default="[]"),
+    ) -> BatchResult:
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Uploaded image file is empty")
+        try:
+            base_dict = json.loads(base_request) if base_request else {}
+            base_req = ReconstructRequest.model_validate(base_dict if isinstance(base_dict, dict) else {})
+            parsed_variants = json.loads(variants)
+            if not isinstance(parsed_variants, list):
+                raise ValueError("variants must be a JSON array")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid sweep payload: {exc}") from exc
+        return await job_scheduler.reconstruct_sweep(
+            raw,
+            base_req,
+            [v for v in parsed_variants if isinstance(v, dict)],
+            source_name=file.filename or "sweep.png",
+        )
 
     # ── Job History & File Downloads ─────────────────────────────────────────
 

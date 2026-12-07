@@ -40,6 +40,7 @@ import numpy as np
 from PIL import Image
 
 from ternary_ai.ai.depth_gpu import normalize_depth, to_rgb_uint8
+from ternary_ai.ai.depth_matte_fusion import fuse_depth_with_matte
 from ternary_ai.ai.depth_onnx import _resize_depth, _resize_rgb
 from ternary_ai.ai.gpu_geometry import (
     bilateral_depth_gpu,
@@ -59,8 +60,11 @@ from ternary_ai.ai.head_3dmm_360 import (
     regularize_foreshortened_cheek_geometry,
     synthesize_oblique_unwrapped_foreground,
 )
+from ternary_ai.ai.mesh_health import MeshHealthReport, analyze_mesh_health, repair_mesh_topology
 from ternary_ai.ai.models import default_models_dir
+from ternary_ai.ai.normal_baker import bake_pbr_maps
 from ternary_ai.ternary_core.depth_mask import (
+    compute_semantic_ternary_topology_mask,
     compute_ternary_discontinuity_mask,
     mask_to_rgb,
 )
@@ -91,6 +95,9 @@ class MeshBuildResult:
     fov_deg: float = 55.0
     files: dict[str, str] = field(default_factory=dict)
     filenames: dict[str, str] = field(default_factory=dict)
+    mesh_health: dict[str, Any] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    stage_timings_ms: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -311,6 +318,11 @@ def _sculpt_foreground_relief(
         detail_macro = np.clip(d_body_smooth - d_macro_base, -0.045, 0.045)
 
         boost = w_edge * (wf * (0.35 * detail_face + 0.25 * detail_macro) + (1.0 - wf) * (0.25 * detail_macro))
+        boost = np.where(
+            boost >= 0.0,
+            boost * np.clip((1.0 - d_base_input) / 0.06, 0.0, 1.0),
+            boost * np.clip(d_base_input / 0.06, 0.0, 1.0),
+        )
         return np.clip(d_base_input + boost, 0.0, 1.0).astype(np.float32)
 
     # Single-layer fallback (smooth scenes / foreground cutout)
@@ -364,6 +376,8 @@ def _purify_foreground_mask_with_depth(
     *,
     min_area: int,
     primary_only: bool = False,
+    user_selected: bool = False,
+    protect_subject_interior: bool = False,
 ) -> np.ndarray:
     """Purify a binary foreground mask using depth consistency.
 
@@ -429,7 +443,12 @@ def _purify_foreground_mask_with_depth(
         1 + int(np.argmax(raw_stats[1:, cv2.CC_STAT_AREA])) if n_raw > 1 else 0
     )
 
-    coherent = fg_b & (g_in < cliff_cut)
+    if protect_subject_interior:
+        # Preserve cohesive subject interior (face/neck/hair/body) when guided by neural matte;
+        # only prune tiny exterior islands (< 0.5% area) or background-depth stray blobs.
+        coherent = fg_b
+    else:
+        coherent = fg_b & (g_in < cliff_cut)
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(coherent.astype(np.uint8), connectivity=4)
 
     # Collect depth-coherent components above min_area
@@ -515,14 +534,16 @@ def _purify_foreground_mask_with_depth(
         clean[cm] = 1
 
     # Depth-verified hole filling: ONLY fill small interior holes whose depth matches
-    # the surrounding foreground ring (NEVER fill real background gaps like ponytail/webbing!)
+    # the surrounding foreground ring OR internal self-occlusion fissures punched out
+    # of originally selected foreground pixels (never fill real background gaps!).
     inv = (1 - clean).astype(np.uint8)
     n_bg, bg_labels, bg_stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
-    hole_tol = max(0.045, float(discontinuity_threshold) * 0.70)
+    hole_tol = max(0.055, float(discontinuity_threshold) * 0.85)
     k_ring = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
     for lbl in range(1, n_bg):
         h_area = int(bg_stats[lbl, cv2.CC_STAT_AREA])
-        if h_area >= int(total_px * 0.03):
+        max_hole_area = int(total_px * (0.08 if user_selected else 0.04))
+        if h_area >= max_hole_area:
             continue
         touches_border = (
             bg_stats[lbl, cv2.CC_STAT_LEFT] == 0
@@ -538,7 +559,11 @@ def _purify_foreground_mask_with_depth(
             continue
         hole_d = float(np.median(depth_grid[hm]))
         ring_d = float(np.median(depth_grid[ring]))
-        if abs(ring_d - hole_d) < hole_tol:
+        orig_fg_frac = float(np.mean(fg_b[hm]))
+        # Self-occlusion seam inside foreground (originally fg_b & in front of backdrop)
+        is_fg_fissure = orig_fg_frac >= 0.5 and hole_d > bg_med + 0.035
+        is_snip_interior = user_selected and (orig_fg_frac >= 0.5 or hole_d > bg_med + 0.025)
+        if abs(ring_d - hole_d) < hole_tol or is_fg_fissure or is_snip_interior:
             clean[hm] = 1
 
     return clean.astype(bool)
@@ -580,6 +605,8 @@ def _extract_clean_foreground_mask(
                     discontinuity_threshold,
                     min_area=min_area,
                     primary_only=(primary_only and not user_selected),
+                    user_selected=user_selected,
+                    protect_subject_interior=True,
                 )
                 if float(clean_b.mean()) >= min_frac:
                     alpha_clean = _blur_2d(clean_b.astype(np.float32), sigma=1.4)
@@ -957,47 +984,56 @@ def _enforce_background_lipschitz_slope_2d(
 ) -> np.ndarray:
     """Enforce bounded pixel-to-pixel depth slope on Layer A background sheets.
 
-    Combines bidirectional row/column Lipschitz clamping with mild Gaussian polish
-    while strictly respecting ``z_floor_grid`` so distant outdoor horizons never
-    generate stretched aspect-ratio triangles or foreground sheet pull-through.
+    Runs the 4-way Lipschitz sweep on a <=144px working grid when large (~25x faster
+    than full-res Python loops) while strictly respecting ``z_floor_grid``.
     """
     h, w = z_grid.shape
-    z = np.asarray(z_grid, dtype=np.float32).copy()
+    z_orig = np.asarray(z_grid, dtype=np.float32)
     if h < 2 or w < 2:
-        return z
+        return z_orig.copy()
 
-    inv_f = float(max_slope_world) / max(float(focal), 1.0)
-    floor = z_floor_grid.astype(np.float32) if z_floor_grid is not None else None
+    floor_orig = z_floor_grid.astype(np.float32) if z_floor_grid is not None else None
+    max_work = 144
+    if max(h, w) > max_work:
+        sc = float(max_work) / float(max(h, w))
+        sh, sw = max(16, int(round(h * sc))), max(16, int(round(w * sc)))
+        z = _resize_depth(z_orig, sw, sh).astype(np.float32)
+        floor = _resize_depth(floor_orig, sw, sh).astype(np.float32) if floor_orig is not None else None
+        eff_focal = float(focal) * sc
+    else:
+        sh, sw = h, w
+        z = z_orig.copy()
+        floor = floor_orig
+        eff_focal = float(focal)
 
+    inv_f = float(max_slope_world) / max(eff_focal, 1.0)
     for _ in range(max(1, int(passes))):
-        for r in range(1, h):
+        for r in range(1, sh):
             prev = z[r - 1]
-            lim = prev + np.maximum(prev * inv_f, 1e-5)
-            z[r] = np.minimum(z[r], lim)
+            z[r] = np.minimum(z[r], prev + np.maximum(prev * inv_f, 1e-5))
             if floor is not None:
                 z[r] = np.maximum(z[r], floor[r])
-        for r in range(h - 2, -1, -1):
+        for r in range(sh - 2, -1, -1):
             nxt = z[r + 1]
-            lim = nxt + np.maximum(nxt * inv_f, 1e-5)
-            z[r] = np.minimum(z[r], lim)
+            z[r] = np.minimum(z[r], nxt + np.maximum(nxt * inv_f, 1e-5))
             if floor is not None:
                 z[r] = np.maximum(z[r], floor[r])
-        for c in range(1, w):
+        for c in range(1, sw):
             prev = z[:, c - 1]
-            lim = prev + np.maximum(prev * inv_f, 1e-5)
-            z[:, c] = np.minimum(z[:, c], lim)
+            z[:, c] = np.minimum(z[:, c], prev + np.maximum(prev * inv_f, 1e-5))
             if floor is not None:
                 z[:, c] = np.maximum(z[:, c], floor[:, c])
-        for c in range(w - 2, -1, -1):
+        for c in range(sw - 2, -1, -1):
             nxt = z[:, c + 1]
-            lim = nxt + np.maximum(nxt * inv_f, 1e-5)
-            z[:, c] = np.minimum(z[:, c], lim)
+            z[:, c] = np.minimum(z[:, c], nxt + np.maximum(nxt * inv_f, 1e-5))
             if floor is not None:
                 z[:, c] = np.maximum(z[:, c], floor[:, c])
 
+    if (sh, sw) != (h, w):
+        z = _resize_depth(z, w, h).astype(np.float32)
     z = _blur_2d(z, sigma=1.1).astype(np.float32)
-    if floor is not None:
-        z = np.maximum(z, floor).astype(np.float32)
+    if floor_orig is not None:
+        z = np.maximum(z, floor_orig).astype(np.float32)
     return z
 
 
@@ -1333,37 +1369,34 @@ def _inpaint_single_layer_rgb(
     canvas[:, :] = np.clip(layer_median, 0, 255).astype(np.uint8)
     canvas[clean_valid] = rgb_u8[clean_valid]
 
-    # 1. Row-wise horizontal linear interpolation across masked gaps using clean same-layer pixels
-    horiz = canvas.astype(np.float32)
     need_fill = target_mask & (~clean_valid)
-    for r in range(h):
-        if not np.any(need_fill[r]):
-            continue
-        good_c = np.flatnonzero(clean_valid[r])
-        if good_c.size == 0:
-            continue
-        bad_c = np.flatnonzero(need_fill[r])
-        for ch in range(3):
-            horiz[r, bad_c, ch] = np.interp(bad_c, good_c, canvas[r, good_c, ch]).astype(np.float32)
-
-    row_has_valid = np.any(clean_valid, axis=1)
-    if np.any(row_has_valid) and np.any(~row_has_valid):
-        good_r = np.flatnonzero(row_has_valid)
-        bad_r = np.flatnonzero(~row_has_valid)
-        for ch in range(3):
-            for c in range(w):
-                horiz[bad_r, c, ch] = np.interp(bad_r, good_r, horiz[good_r, c, ch]).astype(np.float32)
-
-    # 2. Layer-isolated Telea blending for smooth local texture continuity
+    # 1. Nearest valid same-layer seed + Telea inpainting on bounded 512px working canvas
     max_work = 512
     sc = min(1.0, max_work / float(max(h, w)))
     iw, ih = max(32, int(round(w * sc))), max(32, int(round(h * sc)))
     canvas_s = cv2.resize(canvas, (iw, ih), interpolation=cv2.INTER_AREA)
-    mask_s = cv2.resize((need_fill.astype(np.uint8) * 255), (iw, ih), interpolation=cv2.INTER_NEAREST)
+    valid_s = cv2.resize(clean_valid.astype(np.uint8), (iw, ih), interpolation=cv2.INTER_NEAREST) > 0
+    need_s = cv2.resize(need_fill.astype(np.uint8), (iw, ih), interpolation=cv2.INTER_NEAREST) > 0
+    if np.any(valid_s) and np.any(need_s):
+        _, n_idx = cv2.distanceTransformWithLabels(
+            (~valid_s).astype(np.uint8), cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL
+        )
+        vy, vx = np.nonzero(valid_s)
+        valid_cols = canvas_s[vy, vx]
+        if int(n_idx.max()) == len(valid_cols):
+            nearest_s = valid_cols[np.clip(n_idx - 1, 0, len(valid_cols) - 1)]
+            horiz_s = np.where(need_s[:, :, None], nearest_s, canvas_s).astype(np.float32)
+        else:
+            horiz_s = canvas_s.astype(np.float32)
+    else:
+        horiz_s = canvas_s.astype(np.float32)
+    horiz = cv2.resize(horiz_s, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+
+    mask_s = (need_s.astype(np.uint8) * 255)
     telea_s = cv2.inpaint(canvas_s, mask_s, inpaintRadius=12, flags=cv2.INPAINT_TELEA)
     telea_up = cv2.resize(telea_s, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
 
-    blended = 0.74 * horiz + 0.26 * telea_up
+    blended = 0.55 * horiz + 0.45 * telea_up
     blurred = cv2.GaussianBlur(blended, (0, 0), sigmaX=max(3.5, min(h, w) / 135.0))
     dist_in = cv2.distanceTransform(need_fill.astype(np.uint8), cv2.DIST_L2, 5)
     deep_w = np.clip((dist_in - 2.0) / 12.0, 0.0, 0.80)[:, :, None]
@@ -1697,66 +1730,19 @@ def compute_pbr_maps(
     depth: np.ndarray,
     *,
     normal_strength: float = 6.5,
+    depth_scale: float = 1.0,
+    fov_deg: float = 55.0,
+    fg_mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Synthesize denoised, cliff-zeroed tangent-space normal, AO, and roughness maps."""
-    depth_f = normalize_depth(depth)
-    h, w = depth_f.shape
-
-    smooth_d = _blur_2d(_bilateral_depth(depth_f, sigma_color=0.055, sigma_space=5.0), sigma=1.8)
-
-    pad = np.pad(depth_f, 1, mode="edge")
-    max_jump = np.maximum(
-        np.maximum(np.abs(depth_f - pad[:-2, 1:-1]), np.abs(depth_f - pad[2:, 1:-1])),
-        np.maximum(np.abs(depth_f - pad[1:-1, :-2]), np.abs(depth_f - pad[1:-1, 2:])),
+    """Synthesize metric-calibrated tangent-space normal, cavity AO, and roughness maps."""
+    return bake_pbr_maps(
+        rgb,
+        depth,
+        depth_scale=depth_scale,
+        fov_deg=fov_deg,
+        fg_mask=fg_mask,
+        normal_strength=normal_strength,
     )
-    cliff = (max_jump >= 0.035).astype(np.float32)
-    try:
-        import cv2
-
-        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-        cliff = cv2.dilate(cliff, k)
-    except ImportError:
-        pass
-    cliff_suppress = np.clip(1.0 - _blur_2d(cliff, sigma=2.6), 0.0, 1.0)
-
-    scale_x = normal_strength * min(3.0, max(1.0, w / 256.0))
-    scale_y = normal_strength * min(3.0, max(1.0, h / 256.0))
-
-    dz_dy, dz_dx = np.gradient(smooth_d)
-    nx = np.clip(-dz_dx * scale_x * cliff_suppress, -0.85, 0.85)
-    ny = np.clip(dz_dy * scale_y * cliff_suppress, -0.85, 0.85)
-    nz = np.ones_like(smooth_d, dtype=np.float32)
-
-    norm = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8
-    nx /= norm
-    ny /= norm
-    nz /= norm
-
-    normal_rgb = np.stack(
-        [
-            np.clip((nx * 0.5 + 0.5) * 255.0, 0, 255),
-            np.clip((ny * 0.5 + 0.5) * 255.0, 0, 255),
-            np.clip((nz * 0.5 + 0.5) * 255.0, 0, 255),
-        ],
-        axis=-1,
-    ).astype(np.uint8)
-
-    local_mean = 0.55 * _blur_2d(smooth_d, sigma=3.5) + 0.45 * _blur_2d(smooth_d, sigma=10.0)
-    cavity = np.clip(local_mean - smooth_d, 0.0, 1.0) * cliff_suppress
-    ao = np.clip(1.0 - cavity * 2.4, 0.48, 1.0)
-    ao_u8 = np.clip(ao * 255.0, 0, 255).astype(np.uint8)
-
-    lum = (
-        0.299 * rgb[:, :, 0].astype(np.float32)
-        + 0.587 * rgb[:, :, 1].astype(np.float32)
-        + 0.114 * rgb[:, :, 2].astype(np.float32)
-    ) / 255.0
-    lum_blur = _blur_2d(lum, sigma=2.5)
-    detail = np.abs(lum - lum_blur)
-    rough = np.clip(0.82 + detail * 0.7, 0.75, 0.98)
-    rough_u8 = np.clip(rough * 255.0, 0, 255).astype(np.uint8)
-
-    return normal_rgb, ao_u8, rough_u8
 
 
 def _taubin_smooth(
@@ -1824,10 +1810,11 @@ def _taubin_smooth(
 
 
 def _compute_vertex_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """Compute smooth area-weighted unit vertex normals (CUDA accelerated on large meshes)."""
+    """Compute angle- and area-weighted unit vertex normals (CUDA accelerated on large meshes)."""
     if len(faces) == 0:
         normals = np.zeros_like(vertices, dtype=np.float32)
-        normals[:, 2] = 1.0
+        if len(normals) > 0:
+            normals[:, 2] = 1.0
         return normals
 
     if len(faces) >= 4096:
@@ -1836,18 +1823,28 @@ def _compute_vertex_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarr
             return gpu_n
 
     normals = np.zeros_like(vertices, dtype=np.float32)
-
     v0 = vertices[faces[:, 0]]
     v1 = vertices[faces[:, 1]]
     v2 = vertices[faces[:, 2]]
-    face_normals = np.cross(v1 - v0, v2 - v0)
+    e01 = v1 - v0
+    e02 = v2 - v0
+    e12 = v2 - v1
+    face_normals = np.cross(e01, e02).astype(np.float32)
 
-    np.add.at(normals, faces[:, 0], face_normals)
-    np.add.at(normals, faces[:, 1], face_normals)
-    np.add.at(normals, faces[:, 2], face_normals)
+    u01 = e01 / np.maximum(np.linalg.norm(e01, axis=1, keepdims=True), 1e-8)
+    u02 = e02 / np.maximum(np.linalg.norm(e02, axis=1, keepdims=True), 1e-8)
+    u12 = e12 / np.maximum(np.linalg.norm(e12, axis=1, keepdims=True), 1e-8)
+
+    ang0 = np.arccos(np.clip(np.sum(u01 * u02, axis=1), -1.0, 1.0))[:, None].astype(np.float32)
+    ang1 = np.arccos(np.clip(np.sum((-u01) * u12, axis=1), -1.0, 1.0))[:, None].astype(np.float32)
+    ang2 = np.arccos(np.clip(np.sum((-u02) * (-u12), axis=1), -1.0, 1.0))[:, None].astype(np.float32)
+
+    np.add.at(normals, faces[:, 0], face_normals * ang0)
+    np.add.at(normals, faces[:, 1], face_normals * ang1)
+    np.add.at(normals, faces[:, 2], face_normals * ang2)
 
     lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-    good = lengths[:, 0] > 1e-8
+    good = (lengths[:, 0] > 1e-8) & np.isfinite(lengths[:, 0])
     normals[good] /= lengths[good]
     normals[~good] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
     return normals
@@ -2092,8 +2089,44 @@ def _prune_disconnected_mesh_shards(
         return verts, faces, uvs, colors, border_lock, face_w, used_indices
 
 
+def _build_min_gradient_quad_faces(z_grid: np.ndarray) -> np.ndarray:
+    """Triangulate a 2D height/depth grid using min-gradient diagonal splitting (+Z CCW).
+
+    For each quad ``(v00=TL, v01=TR, v10=BL, v11=BR)``, chooses the diagonal with
+    smaller ``|dZ|`` (``|Z[r,c]-Z[r+1,c+1]|`` vs ``|Z[r,c+1]-Z[r+1,c]|``) to prevent
+    diagonal sawtooth shading artifacts along curved silhouettes.
+    """
+    gh, gw = z_grid.shape
+    r_idx = np.arange(gh - 1, dtype=np.int32)[:, None]
+    c_idx = np.arange(gw - 1, dtype=np.int32)[None, :]
+    v00 = (r_idx * gw + c_idx).reshape(-1)
+    v01 = v00 + 1
+    v10 = v00 + gw
+    v11 = v10 + 1
+
+    z_f = np.asarray(z_grid, dtype=np.float32)
+    dz_main = np.abs(z_f[:-1, :-1] - z_f[1:, 1:]).reshape(-1)
+    dz_anti = np.abs(z_f[:-1, 1:] - z_f[1:, :-1]).reshape(-1)
+    use_main = (dz_main < dz_anti)[:, None]
+
+    tri_a = np.where(
+        use_main,
+        np.stack([v00, v10, v11], axis=-1),
+        np.stack([v00, v10, v01], axis=-1),
+    )
+    tri_b = np.where(
+        use_main,
+        np.stack([v00, v11, v01], axis=-1),
+        np.stack([v01, v10, v11], axis=-1),
+    )
+    return np.concatenate([tri_a, tri_b], axis=0).astype(np.int32)
+
+
 class MeshBuilder:
     """Builds textured, layered edge-aware PBR 3D meshes and preview maps from RGB + Depth."""
+
+    def __init__(self) -> None:
+        self.last_topology_mask: np.ndarray | None = None
 
     def build(
         self,
@@ -2114,6 +2147,8 @@ class MeshBuilder:
         oblique_synthesis: bool = True,
         full_360: bool = False,
         user_selected_mask: bool = False,
+        auto_repair: bool = True,
+        scene_preset: str | None = None,
     ) -> MeshBuildResult:
         """Reconstruct a seamless 3D PBR mesh and write artifacts to ``output_dir``."""
         import trimesh
@@ -2160,18 +2195,27 @@ class MeshBuilder:
         discontinuity_ratio = float(np.mean(ternary_mask_full != 0))
 
         depth_color_rgb = depth_to_colormap(depth_diag)
-        # Compute sculpted normal-map relief at <= 512px then upsample (identical smooth normals, 3x faster!)
-        if min(orig_h, orig_w) >= 32:
-            if max(orig_h, orig_w) > 512:
-                ns = 512.0 / float(max(orig_h, orig_w))
-                nw, nh = max(32, int(round(orig_w * ns))), max(32, int(round(orig_h * ns)))
-                d_n_small = _sculpt_foreground_relief(_resize_depth(depth_refined, nw, nh))
-                depth_for_normal = _resize_depth(d_n_small, orig_w, orig_h)
-            else:
-                depth_for_normal = _sculpt_foreground_relief(depth_refined)
-        else:
-            depth_for_normal = depth_refined
-        normal_rgb, ao_u8, rough_u8 = compute_pbr_maps(rgb_u8, depth_for_normal)
+        # Prepare full-resolution foreground mask hint for mask-separated PBR normal & AO baking
+        fg_mask_pbr: np.ndarray | None = None
+        if mask_f is not None:
+            fg_mask_pbr = mask_f >= 0.45
+        elif fg_subject_mask is not None:
+            fg_src = np.asarray(fg_subject_mask, dtype=np.float32)
+            if fg_src.ndim == 3:
+                fg_src = fg_src[:, :, 0]
+            if fg_src.shape != (orig_h, orig_w):
+                fg_src = _resize_depth(fg_src, orig_w, orig_h)
+            fg_mask_pbr = fg_src >= 0.45
+
+        t_pbr0 = time.perf_counter()
+        normal_rgb, ao_u8, rough_u8 = compute_pbr_maps(
+            rgb_u8,
+            depth_refined,
+            depth_scale=depth_scale,
+            fov_deg=fov_deg,
+            fg_mask=fg_mask_pbr,
+        )
+        pbr_bake_ms = (time.perf_counter() - t_pbr0) * 1000.0
 
         if mask_f is not None:
             alpha_u8 = np.clip(mask_f * 255.0, 0, 255).astype(np.uint8)
@@ -2230,10 +2274,34 @@ class MeshBuilder:
             else mask_f
         )
 
+        # Joint Guided Depth-to-Matte Fusion (Fix B): align float32 depth with BiRefNet/subject alpha
+        alpha_for_fusion: np.ndarray | None = mask_grid
+        if alpha_for_fusion is None and fg_subject_mask is not None:
+            fg_m = np.asarray(fg_subject_mask, dtype=np.float32)
+            if fg_m.ndim == 3:
+                fg_m = fg_m[:, :, 0]
+            alpha_for_fusion = (
+                np.clip(_resize_depth(fg_m, gw, gh), 0.0, 1.0)
+                if fg_m.shape != (gh, gw)
+                else np.clip(fg_m, 0.0, 1.0)
+            )
+        if alpha_for_fusion is not None and min(gh, gw) >= 24:
+            depth_grid_raw, _fusion_stats = fuse_depth_with_matte(
+                depth_grid_raw,
+                rgb_grid,
+                alpha_for_fusion,
+                radius=8,
+                erosion_px=3,
+            )
+
         depth_clamped = _soft_clamp_depth_percentiles(depth_grid_raw)
-        ternary_grid = compute_ternary_discontinuity_mask(
-            depth_clamped, threshold=discontinuity_threshold
+        ternary_grid = compute_semantic_ternary_topology_mask(
+            depth_clamped,
+            fg_mask=(alpha_for_fusion >= 0.48) if alpha_for_fusion is not None else None,
+            threshold=discontinuity_threshold,
+            depth_scale=depth_scale,
         )
+        self.last_topology_mask = ternary_grid
 
         # 3. Camera-space inverse-depth perspective unprojection (+X right, +Y up, +Z toward viewer)
         fov_clamped = float(np.clip(fov_deg, 15.0, 120.0))
@@ -2246,26 +2314,22 @@ class MeshBuilder:
         u_grid = cols / max(gw - 1, 1)
         v_grid = 1.0 - (rows / max(gh - 1, 1))
 
-        # Regular grid triangles with +Z front-facing CCW winding
-        r_idx = np.arange(gh - 1, dtype=np.int32)[:, None]
-        c_idx = np.arange(gw - 1, dtype=np.int32)[None, :]
-        v00 = (r_idx * gw + c_idx).reshape(-1)
-        v01 = v00 + 1
-        v10 = v00 + gw
-        v11 = v10 + 1
-        tri_a = np.stack([v00, v10, v01], axis=-1)
-        tri_b = np.stack([v01, v10, v11], axis=-1)
-        all_faces = np.concatenate([tri_a, tri_b], axis=0)
+        # Min-gradient diagonal splitting triangulation with +Z front-facing CCW winding
+        all_faces = _build_min_gradient_quad_faces(depth_clamped)
         total_candidate_faces = int(len(all_faces))
 
-        depth_flat_raw = depth_clamped.reshape(-1)
+        # Scale-invariant relative disparity culling |grad(1/Z)| / (1/Z)
+        z_cand = _disparity_to_z(depth_clamped, depth_scale)
+        disp_flat = (1.0 / np.maximum(z_cand, 1e-4)).reshape(-1)
+        tri_disp = disp_flat[all_faces]
+        rel_disp_span = (tri_disp.max(axis=1) - tri_disp.min(axis=1)) / np.maximum(tri_disp.mean(axis=1), 1e-4)
+        rel_thresh = max(0.004, float(discontinuity_threshold) * 0.90)
         ternary_flat = ternary_grid.reshape(-1)
-        tri_d = depth_flat_raw[all_faces]
-        d_span = tri_d.max(axis=1) - tri_d.min(axis=1)
         tri_t = ternary_flat[all_faces]
+        all_protected = np.all(tri_t == 0, axis=1)
         bridges_ternary_cliff = (tri_t.min(axis=1) < 0) & (tri_t.max(axis=1) > 0)
-        keep_single = (d_span <= discontinuity_threshold) & ~(
-            bridges_ternary_cliff & (d_span > discontinuity_threshold * 0.5)
+        keep_single = all_protected | (
+            (rel_disp_span <= rel_thresh) & ~(bridges_ternary_cliff & (rel_disp_span > rel_thresh * 0.5))
         )
         raw_cliff_faces = total_candidate_faces - int(np.sum(keep_single))
 
@@ -2273,6 +2337,7 @@ class MeshBuilder:
         fg_alpha_smooth: np.ndarray | None = None
         use_layered_ldm = False
         include_background = True
+        t_geom0 = time.perf_counter()
         if mask_grid is not None:
             # Isolated foreground cutout: route through the SAME high-quality sculpted
             # foreground + optional 360° back-shell pipeline, simply omitting Layer A (background)!
@@ -2389,22 +2454,45 @@ class MeshBuilder:
             face_w_flat = face_weight.reshape(-1)
 
             fg_flat = fg_mask_grid.reshape(-1)
-            keep_fg = np.all(fg_flat[all_faces], axis=1)
-            # Cull only severe inter-object internal cliffs inside fg_mask (> 0.14 disparity jump)
-            # while keeping moderate intra-subject self-occlusions (e.g. arm over torso, turned cheek)
-            # smoothly connected and slope-clamped so 360° orbits have zero slits AND zero rubber sheets!
+            # Recompute true semantic Ternary Topology Mask with face ROI protection
+            ternary_grid = compute_semantic_ternary_topology_mask(
+                depth_fg_clean,
+                fg_mask=fg_mask_grid,
+                face_weight=face_weight,
+                threshold=discontinuity_threshold,
+                depth_scale=depth_scale,
+            )
+            self.last_topology_mask = ternary_grid
+            ternary_flat = ternary_grid.reshape(-1)
+
+            # Min-gradient diagonal splitting on final foreground Z (kills curved silhouette sawtooth!)
+            all_faces_fg = _build_min_gradient_quad_faces(z_fg)
+            keep_fg = np.all(fg_flat[all_faces_fg], axis=1)
+            seam_culled = int(
+                np.sum(np.any(fg_flat[all_faces_fg], axis=1) & (~keep_fg))
+            )
+
+            # Protected foreground interior (ternary_grid == 0) NEVER tears in portrait, 360, or balanced modes
             internal_culled = 0
-            if discontinuity_threshold < 0.45 and np.any(keep_fg):
-                fg_cliff_thresh = max(0.14, float(discontinuity_threshold) * 1.95)
-                d_clean_flat = depth_fg_clean.reshape(-1)
-                tri_dfg = d_clean_flat[all_faces]
-                fg_d_span = tri_dfg.max(axis=1) - tri_dfg.min(axis=1)
-                valid_internal = fg_d_span <= fg_cliff_thresh
+            zero_hole_portrait = (
+                user_selected_mask
+                or full_360
+                or (scene_preset == "portrait")
+                or float(discontinuity_threshold) >= 0.05
+            )
+            if discontinuity_threshold < 0.45 and np.any(keep_fg) and not zero_hole_portrait:
+                tri_t_fg = ternary_flat[all_faces_fg]
+                tri_protected = np.all(tri_t_fg == 0, axis=1)
+                z_fg_disp = (1.0 / np.maximum(z_fg, 1e-4)).reshape(-1)
+                tri_dfg = z_fg_disp[all_faces_fg]
+                fg_rel_span = (tri_dfg.max(axis=1) - tri_dfg.min(axis=1)) / np.maximum(tri_dfg.mean(axis=1), 1e-4)
+                fg_cliff_thresh = max(0.18, float(discontinuity_threshold) * 2.2)
+                valid_internal = tri_protected | (fg_rel_span <= fg_cliff_thresh)
                 kept_after_cut = keep_fg & valid_internal
                 if int(kept_after_cut.sum()) >= max(32, int(0.45 * int(keep_fg.sum()))):
                     internal_culled = int(keep_fg.sum()) - int(kept_after_cut.sum())
                     keep_fg = kept_after_cut
-            fg_faces_raw = all_faces[keep_fg]
+            fg_faces_raw = all_faces_fg[keep_fg]
             if len(fg_faces_raw) == 0:
                 use_layered_ldm = False
 
@@ -2416,6 +2504,7 @@ class MeshBuilder:
             fg_colors = colors_fg_all[fg_used]
             fg_border_lock = border_flat[fg_used]
             fg_face_w = face_w_flat[fg_used]
+            fg_ternary_used = ternary_flat[fg_used]
 
             (
                 fg_verts,
@@ -2434,11 +2523,12 @@ class MeshBuilder:
                 fg_face_w,
                 fg_used,
                 primary_only=(not user_selected_mask),
-                min_frac=0.02,
+                min_frac=0.005,
             )
             assert fg_border_lock is not None
             assert fg_face_w is not None
             assert fg_used is not None
+            fg_ternary_used = ternary_flat[fg_used]
 
             # Sub-pixel iso-contour snapping + shrink-free Taubin boundary smoothing (zero serrated rim & zero ghost ring!)
             fg_verts, fg_uvs, fg_bnd_mask = _snap_and_smooth_open_boundary(
@@ -2455,20 +2545,21 @@ class MeshBuilder:
                 lamb=0.46,
                 mu=-0.44,
             )
-            # Selective Taubin smoothing: soft anatomical face (0.35x weight), silky clothing (1.0x)
+            # Masked Taubin smoothing strictly on Ternary Mask == 0 interior vertices (lambda=0.50, mu=-0.53)
             if smooth_iters > 0:
-                smooth_w = np.clip(1.0 - 0.65 * fg_face_w, 0.35, 1.0)
+                smooth_w = np.clip(1.0 - 0.50 * fg_face_w, 0.45, 1.0)
+                taubin_lock = fg_border_lock | fg_bnd_mask | (fg_ternary_used != 0)
                 fg_verts = _taubin_smooth(
                     fg_verts,
                     fg_faces,
-                    iterations=max(3, smooth_iters + 1),
-                    lamb=0.38,
-                    mu=-0.35,
-                    lock_mask=fg_border_lock,
+                    iterations=max(3, min(5, smooth_iters + 2)),
+                    lamb=0.50,
+                    mu=-0.53,
+                    lock_mask=taubin_lock,
                     vertex_weight=smooth_w,
                 )
 
-            # Trim extreme rim sliver/stretched triangles produced along jagged cliff boundaries
+            # Trim extreme rim sliver/stretched triangles strictly on the outer perimeter (never inside face/protected ROI!)
             if len(fg_faces) >= 32 and discontinuity_threshold < 0.45:
                 v0_f = fg_verts[fg_faces[:, 0]]
                 v1_f = fg_verts[fg_faces[:, 1]]
@@ -2480,13 +2571,23 @@ class MeshBuilder:
                 emin_f = np.maximum(np.minimum(np.minimum(e0_f, e1_f), e2_f), 1e-8)
                 med_e_f = float(np.median(emax_f)) if emax_f.size else 1e-4
                 aspect_f = emax_f / emin_f
-                bad_tri = (emax_f > max(med_e_f * 3.8, 1e-5)) | (aspect_f > 5.8)
-                touches_bnd = np.any(fg_bnd_mask[fg_faces], axis=1)
-                drop_tri = bad_tri & (touches_bnd | (emax_f > max(med_e_f * 4.5, 1e-5)))
+                bnd_v_cnt = np.sum(fg_bnd_mask[fg_faces], axis=1)
+                touches_face_roi = np.any(fg_face_w[fg_faces] >= 0.05, axis=1)
+                if zero_hole_portrait:
+                    # Only trim protruding boundary-ear slivers (a degree-1 leaf vertex -> 2 boundary edges)
+                    # strictly outside the face ROI so zero interior holes or pinch splits can ever form.
+                    v_face_val = np.bincount(fg_faces.reshape(-1), minlength=len(fg_verts))
+                    has_leaf_ear_v = np.any(v_face_val[fg_faces] == 1, axis=1)
+                    drop_tri = (aspect_f > 9.5) & has_leaf_ear_v & (bnd_v_cnt >= 2) & (~touches_face_roi)
+                else:
+                    bad_tri = (emax_f > max(med_e_f * 3.8, 1e-5)) | (aspect_f > 5.8)
+                    touches_bnd = bnd_v_cnt > 0
+                    drop_tri = bad_tri & (~touches_face_roi) & (touches_bnd | (emax_f > max(med_e_f * 4.5, 1e-5)))
                 n_drop = int(np.sum(drop_tri))
                 if 0 < n_drop < max(16, int(0.04 * len(fg_faces))):
                     fg_faces = fg_faces[~drop_tri]
-                    internal_culled += n_drop
+                    if not zero_hole_portrait:
+                        internal_culled += n_drop
                     (
                         fg_verts,
                         fg_faces,
@@ -2504,7 +2605,7 @@ class MeshBuilder:
                         fg_face_w,
                         fg_used,
                         primary_only=(not user_selected_mask),
-                        min_frac=0.01,
+                        min_frac=0.005,
                     )
                     assert fg_border_lock is not None
                     assert fg_face_w is not None
@@ -2512,6 +2613,60 @@ class MeshBuilder:
                     fg_bnd_mask = _compute_boundary_vertex_mask(
                         len(fg_verts), fg_faces, fg_border_lock
                     )
+
+            repair_summary: dict[str, Any] = {
+                "auto_repaired": False,
+                "holes_filled": 0,
+                "degenerate_removed": 0,
+                "islands_removed": 0,
+                "boundary_smoothed_vertices": 0,
+                "interior_culled_faces": int(internal_culled),
+            }
+            if auto_repair and len(fg_faces) >= 3:
+                pre_v_cnt = len(fg_verts)
+                fg_verts, fg_faces, rep_info = repair_mesh_topology(
+                    fg_verts,
+                    fg_faces,
+                    uvs=fg_uvs,
+                    colors_rgb=fg_colors,
+                    lock_mask=fg_border_lock,
+                    is_closed_expected=False,
+                    max_hole_edges=96,
+                    smooth_boundary=True,
+                    smooth_iters=2,
+                    min_component_area_ratio=0.005,
+                    keep_largest_only=(not user_selected_mask),
+                )
+                if rep_info["uvs"] is not None:
+                    fg_uvs = rep_info["uvs"]
+                if rep_info["colors_rgb"] is not None:
+                    fg_colors = rep_info["colors_rgb"]
+                if rep_info["lock_mask"] is not None:
+                    fg_border_lock = rep_info["lock_mask"]
+                if len(fg_verts) != pre_v_cnt:
+                    if len(fg_verts) > pre_v_cnt and len(fg_used) == pre_v_cnt:
+                        added_uvs = fg_uvs[pre_v_cnt:]
+                        arow = np.clip(np.round((1.0 - added_uvs[:, 1]) * (gh - 1)), 0, gh - 1).astype(fg_used.dtype)
+                        acol = np.clip(np.round(added_uvs[:, 0] * (gw - 1)), 0, gw - 1).astype(fg_used.dtype)
+                        fg_used = np.concatenate([fg_used, arow * gw + acol], axis=0)
+                        added_fw = np.zeros(len(fg_verts) - pre_v_cnt, dtype=fg_face_w.dtype)
+                        fg_face_w = np.concatenate([fg_face_w, added_fw], axis=0)
+                    else:
+                        arow = np.clip(np.round((1.0 - fg_uvs[:, 1]) * (gh - 1)), 0, gh - 1).astype(fg_used.dtype)
+                        acol = np.clip(np.round(fg_uvs[:, 0] * (gw - 1)), 0, gw - 1).astype(fg_used.dtype)
+                        fg_used = arow * gw + acol
+                        fg_face_w = face_weight[arow, acol].astype(fg_face_w.dtype)
+                repair_summary = {
+                    "auto_repaired": True,
+                    "holes_filled": int(rep_info["holes_filled"]),
+                    "degenerate_removed": int(rep_info["degenerate_removed"]),
+                    "islands_removed": int(rep_info.get("islands_removed", 0)),
+                    "boundary_smoothed_vertices": int(rep_info["boundary_smoothed_vertices"]),
+                    "interior_culled_faces": int(internal_culled),
+                }
+                fg_bnd_mask = _compute_boundary_vertex_mask(
+                    len(fg_verts), fg_faces, fg_border_lock
+                )
 
             # 5b. Foreshortened Oblique UV Equalization + 3DMM Symmetry Texture Synthesis
             if oblique_synthesis and min(gh, gw) >= 24:
@@ -2708,7 +2863,7 @@ class MeshBuilder:
 
                 bg_verts = np.stack([xs_bg, ys_bg, zs_bg], axis=-1).reshape(-1, 3).astype(np.float32)
                 bg_uvs = bg_uvs_all
-                bg_faces = all_faces.astype(np.int32)
+                bg_faces = _build_min_gradient_quad_faces(z_bg).astype(np.int32)
 
                 if smooth_iters > 0:
                     bg_verts = _taubin_smooth(
@@ -2782,18 +2937,27 @@ class MeshBuilder:
                     faces = fg_faces
                     uvs = fg_uvs
                     colors_rgb = fg_colors
-            culled_faces = raw_cliff_faces + internal_culled
+            culled_faces = (seam_culled if seam_culled > 0 else raw_cliff_faces) + internal_culled
         else:
+            repair_summary = {
+                "auto_repaired": False,
+                "holes_filled": 0,
+                "degenerate_removed": 0,
+                "islands_removed": 0,
+                "boundary_smoothed_vertices": 0,
+                "interior_culled_faces": 0,
+            }
             # Single-layer reconstruction (smooth scenes or explicit foreground isolation cutout)
-            depth_sculpted = _sculpt_foreground_relief(depth_clamped)
+            single_fg_mask = (mask_grid >= 0.35) if mask_grid is not None else None
+            depth_sculpted = _sculpt_foreground_relief(depth_clamped, fg_mask=single_fg_mask)
             z_dist = _disparity_to_z(depth_sculpted, depth_scale)
             z_dist = _soften_face_steep_slopes_2d(
                 z_dist,
-                np.ones((gh, gw), dtype=bool),
+                single_fg_mask if single_fg_mask is not None else np.ones((gh, gw), dtype=bool),
                 np.ones((gh, gw), dtype=np.float32),
                 focal,
-                max_slope_world=1.6,
-                iterations=6,
+                max_slope_world=1.25 if user_selected_mask else 1.6,
+                iterations=10 if user_selected_mask else 6,
             )
             xs = (cols - cx) * z_dist / focal
             ys = -(rows - cy) * z_dist / focal
@@ -2808,7 +2972,12 @@ class MeshBuilder:
             if mask_grid is not None:
                 mask_flat = mask_grid.reshape(-1)
                 tri_m = mask_flat[all_faces]
-                keep &= tri_m.min(axis=1) >= 0.25
+                in_snip = tri_m.min(axis=1) >= 0.25
+                if user_selected_mask:
+                    # Keep user-snipped object interior cohesive despite sharp local micro-relief
+                    keep = in_snip & (rel_disp_span <= max(0.20, rel_thresh * 2.5))
+                else:
+                    keep &= in_snip
 
             kept_faces = all_faces[keep]
             if len(kept_faces) == 0 and total_candidate_faces > 0:
@@ -2816,8 +2985,8 @@ class MeshBuilder:
                     "Discontinuity/mask culling removed all %d faces; relaxing threshold.",
                     total_candidate_faces,
                 )
-                relaxed_thresh = max(discontinuity_threshold * 3.0, float(np.percentile(d_span, 50)))
-                kept_faces = all_faces[d_span <= relaxed_thresh]
+                relaxed_thresh = max(rel_thresh * 3.0, float(np.percentile(rel_disp_span, 50)))
+                kept_faces = all_faces[rel_disp_span <= relaxed_thresh]
                 if len(kept_faces) == 0:
                     kept_faces = all_faces
 
@@ -2860,9 +3029,47 @@ class MeshBuilder:
                     vertices, uvs, faces, lock_used, iterations=4, lamb=0.42, mu=-0.40
                 )
             if smooth_iters > 0:
+                used_t_lock = lock_used | (ternary_flat[used_verts] != 0)
                 vertices = _taubin_smooth(
-                    vertices, faces, iterations=max(2, smooth_iters), lamb=0.34, mu=-0.32, lock_mask=lock_used
+                    vertices,
+                    faces,
+                    iterations=max(3, min(5, smooth_iters + 1)),
+                    lamb=0.50,
+                    mu=-0.53,
+                    lock_mask=used_t_lock,
                 )
+            if auto_repair and len(faces) >= 3:
+                pre_sv_cnt = len(vertices)
+                vertices, faces, rep_s = repair_mesh_topology(
+                    vertices,
+                    faces,
+                    uvs=uvs,
+                    colors_rgb=colors_rgb,
+                    lock_mask=lock_used,
+                    is_closed_expected=False,
+                    max_hole_edges=96,
+                    smooth_boundary=(mask_grid is not None),
+                    smooth_iters=2,
+                    min_component_area_ratio=0.005,
+                )
+                if rep_s["uvs"] is not None:
+                    uvs = rep_s["uvs"]
+                if rep_s["colors_rgb"] is not None:
+                    colors_rgb = rep_s["colors_rgb"]
+                if rep_s["lock_mask"] is not None:
+                    lock_used = rep_s["lock_mask"]
+                if len(vertices) != pre_sv_cnt:
+                    arow = np.clip(np.round((1.0 - uvs[:, 1]) * (gh - 1)), 0, gh - 1).astype(used_verts.dtype)
+                    acol = np.clip(np.round(uvs[:, 0] * (gw - 1)), 0, gw - 1).astype(used_verts.dtype)
+                    used_verts = arow * gw + acol
+                repair_summary = {
+                    "auto_repaired": True,
+                    "holes_filled": int(rep_s["holes_filled"]),
+                    "degenerate_removed": int(rep_s["degenerate_removed"]),
+                    "islands_removed": int(rep_s.get("islands_removed", 0)),
+                    "boundary_smoothed_vertices": int(rep_s["boundary_smoothed_vertices"]),
+                    "interior_culled_faces": 0,
+                }
             normals = _compute_vertex_normals(vertices, faces)
 
             # Support full 360° closed volume on isolated foreground cutouts too!
@@ -2943,7 +3150,25 @@ class MeshBuilder:
                 bg_face_start = None
                 reconstructed_with = "open3d-poisson"
 
+        t_repair0 = time.perf_counter()
+        geometry_ms = (t_repair0 - t_geom0) * 1000.0
+        # 8b. Pre-export mesh topology health check
+        health_report = analyze_mesh_health(
+            vertices,
+            faces,
+            is_closed_expected=False,
+            discontinuity_threshold=discontinuity_threshold,
+            user_selected_mask=user_selected_mask,
+            repair_stats=repair_summary,
+        )
+        mesh_health_dict = health_report.to_dict()
+        mesh_health_dict["interior_culled_faces"] = int(repair_summary.get("interior_culled_faces", 0))
+        mesh_health_dict["islands_removed"] = int(repair_summary.get("islands_removed", 0))
+        health_warnings = list(health_report.warnings)
+        repair_health_ms = (time.perf_counter() - t_repair0) * 1000.0
+
         # 9. Export requested 3D formats
+        t_export0 = time.perf_counter()
         formats_lower = {fmt.lower().lstrip(".") for fmt in export_formats}
 
         # Preserve full native photo resolution (up to 2048px) per layer — ZERO atlas halving!
@@ -3125,7 +3350,14 @@ class MeshBuilder:
 
         bounds_min = [round(float(x), 4) for x in vertices.min(axis=0)] if len(vertices) else [0.0, 0.0, 0.0]
         bounds_max = [round(float(x), 4) for x in vertices.max(axis=0)] if len(vertices) else [0.0, 0.0, 0.0]
+        export_ms = (time.perf_counter() - t_export0) * 1000.0
         build_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        stage_timings_ms = {
+            "pbr_bake_ms": round(pbr_bake_ms, 2),
+            "geometry_ms": round(geometry_ms, 2),
+            "repair_health_ms": round(repair_health_ms, 2),
+            "export_ms": round(export_ms, 2),
+        }
 
         return MeshBuildResult(
             job_id=job_id,
@@ -3145,4 +3377,7 @@ class MeshBuilder:
             fov_deg=round(float(fov_clamped), 2),
             files=files,
             filenames=filenames,
+            mesh_health=mesh_health_dict,
+            warnings=health_warnings,
+            stage_timings_ms=stage_timings_ms,
         )

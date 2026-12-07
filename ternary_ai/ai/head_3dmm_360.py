@@ -398,6 +398,20 @@ def regularize_foreshortened_cheek_geometry(
     ny_e = rel_y / max(r[1] * 1.06, 1e-4)
     r2_xy = nx_e * nx_e + ny_e * ny_e
     inside_e = r2_xy < 0.96
+    # Raised-cosine radial & >=16px spatial transition band so zero hard seams appear
+    t_rad = np.clip((0.96 - r2_xy) / 0.28, 0.0, 1.0).astype(np.float32)
+    rad_cos = 0.5 * (1.0 - np.cos(np.pi * t_rad))
+    try:
+        import cv2
+
+        active_zone = (inside_e & fg_mask & (w_side > 0.01) & (face_weight > 0.02)).astype(np.uint8)
+        dist_band = cv2.distanceTransform(active_zone, cv2.DIST_L2, 5)
+        t_px = np.clip(dist_band / 16.0, 0.0, 1.0).astype(np.float32)
+        px_cos = 0.5 * (1.0 - np.cos(np.pi * t_px))
+        feather_w = np.minimum(rad_cos, px_cos)
+    except Exception:
+        feather_w = rad_cos
+
     z_ellip_rh = c[2] + r[2] * np.sqrt(np.maximum(0.0, 1.0 - np.clip(r2_xy, 0.0, 0.99)))
     z_ellip_pos = np.maximum(-z_ellip_rh, 0.25)
 
@@ -405,11 +419,11 @@ def regularize_foreshortened_cheek_geometry(
     w_blend = (
         w_side
         * face_weight
-        * inside_e.astype(np.float32)
+        * feather_w
         * fg_mask.astype(np.float32)
         * min(0.32, abs(head_fit.yaw_rad) * 0.45)
     )
-    w_blend = _blur_fast(w_blend, sigma=max(2.0, min(h, w) / 110.0)) * fg_mask.astype(np.float32)
+    w_blend = _blur_fast(w_blend, sigma=max(4.0, min(h, w) / 72.0)) * fg_mask.astype(np.float32)
     z_out = z_fg * (1.0 - w_blend) + z_ellip_pos * w_blend
     return z_out.astype(np.float32)
 
@@ -649,10 +663,13 @@ def synthesize_oblique_unwrapped_foreground(
                 * np.clip(u_fw * 1.10 + 0.15, 0.0, 1.0)
                 * 0.72
             )
-            w_synth_g = _blur_fast(w_synth_g, sigma=max(2.0, gh / 110.0))
+            w_synth_g = _blur_fast(w_synth_g, sigma=max(3.5, gh / 80.0))
             w_synth_full = cv2.resize(w_synth_g, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
-            valid_gate = (orig_skin & mirr_skin & color_ok).astype(np.float32)
-            valid_gate = cv2.GaussianBlur(valid_gate, (0, 0), sigmaX=3.0)
+            gate_bin = (orig_skin & mirr_skin & color_ok).astype(np.uint8)
+            dist_gate = cv2.distanceTransform(gate_bin, cv2.DIST_L2, 5)
+            t_cos = np.clip(dist_gate / 16.0, 0.0, 1.0).astype(np.float32)
+            valid_gate = (0.5 * (1.0 - np.cos(np.pi * t_cos))).astype(np.float32)
+            valid_gate = cv2.GaussianBlur(valid_gate, (0, 0), sigmaX=5.5)
             w_final = (w_synth_full * valid_gate)[:, :, None]
 
             albedo_f = albedo_unwrapped.astype(np.float32)

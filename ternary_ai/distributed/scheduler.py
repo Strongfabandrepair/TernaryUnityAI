@@ -34,6 +34,7 @@ from .schemas import (
     TernaryCodecStats,
     utc_now_iso,
 )
+from ternary_ai.plugins.hooks import HookContext, PipelineHookRegistry
 
 
 def decode_image_bytes(image_bytes: bytes) -> np.ndarray:
@@ -179,6 +180,7 @@ class DistributedScheduler:
         mesh_builder: Any | None = None,
         http_client: httpx.AsyncClient | None = None,
         event_callback: Callable[[JobEvent], Awaitable[None]] | None = None,
+        hook_registry: PipelineHookRegistry | None = None,
         max_job_history: int = 100,
     ) -> None:
         self.settings = settings
@@ -194,7 +196,10 @@ class DistributedScheduler:
         self._external_client = http_client is not None
         self._client = http_client
         self._event_callback = event_callback
+        self.hook_registry = hook_registry or PipelineHookRegistry()
         self._max_job_history = max_job_history
+        self._last_edge_depth_meta: dict[str, float] = {}
+        self._last_edge_seg_meta: dict[str, float] = {}
 
         self._gpu_lock = asyncio.Lock()
         self._onnx_lock = asyncio.Lock()
@@ -228,6 +233,35 @@ class DistributedScheduler:
                 await self._event_callback(event)
             except Exception:
                 pass
+
+    @staticmethod
+    def _make_edge_stage(
+        stage: str,
+        node_id: str,
+        backend: str,
+        reported_ms: float,
+        meta: dict[str, float],
+        detail: str | None = None,
+    ) -> StageExecution:
+        if meta and abs(float(reported_ms) - float(meta.get("inference_ms", -1.0))) < 0.05:
+            return StageExecution(
+                stage=stage,
+                node_id=node_id,
+                backend=backend,
+                duration_ms=meta["total_ms"],
+                network_rtt_ms=meta["network_rtt_ms"],
+                inference_ms=meta["inference_ms"],
+                overhead_ms=meta["overhead_ms"],
+                detail=detail,
+            )
+        return StageExecution(
+            stage=stage,
+            node_id=node_id,
+            backend=backend,
+            duration_ms=round(float(reported_ms), 2),
+            inference_ms=round(float(reported_ms), 2),
+            detail=detail,
+        )
 
     def _edge_headers(self) -> dict[str, str]:
         api_key = getattr(self.settings, "edge_api_key", None)
@@ -586,6 +620,7 @@ class DistributedScheduler:
                     "quality": quality,
                     "ternary_compress": "true" if ternary_compress else "false",
                     "ternary_ecc": "true" if ternary_ecc else "false",
+                    "stream_mode": "hybrid" if ternary_compress else "legacy",
                 },
             )
             resp.raise_for_status()
@@ -601,8 +636,26 @@ class DistributedScheduler:
             await self.registry.set_node_activity(edge_id, None)
             raise
 
+        t_dec0 = time.perf_counter()
         codec_stats: TernaryCodecStats | None = None
-        if edge_res.encoding == "ternary_5trit" and edge_res.ternary_meta:
+        if edge_res.encoding == "hybrid_f16_ternary" and edge_res.ternary_meta:
+            from ternary_ai.ternary_core.quantizer import decode_depth_hybrid_stream
+
+            encoded_dict = dict(edge_res.ternary_meta)
+            encoded_dict["payload_b64"] = edge_res.payload_b64
+            depth = await asyncio.to_thread(decode_depth_hybrid_stream, encoded_dict)
+            codec_stats = TernaryCodecStats(
+                enabled=True,
+                ecc_enabled=bool(encoded_dict.get("ecc_enabled", ternary_ecc)),
+                orig_bytes=int(encoded_dict.get("orig_bytes", depth.nbytes)),
+                packed_bytes=int(encoded_dict.get("packed_bytes", 0)),
+                compression_ratio=float(encoded_dict.get("compression_ratio", 1.0)),
+                psnr_db=float(encoded_dict.get("psnr_db", 0.0)),
+                tile_size=int(encoded_dict.get("tile_size", 32)),
+                shape=[int(edge_res.height), int(edge_res.width)],
+                transport_used=True,
+            )
+        elif edge_res.encoding == "ternary_5trit" and edge_res.ternary_meta:
             from ternary_ai.ternary_core.quantizer import decode_depth_ternary
 
             encoded_dict = dict(edge_res.ternary_meta)
@@ -619,6 +672,13 @@ class DistributedScheduler:
                 shape=[int(edge_res.height), int(edge_res.width)],
                 transport_used=True,
             )
+        elif edge_res.encoding == "float32_b64":
+            raw_bytes = base64.b64decode(edge_res.payload_b64)
+            depth = (
+                np.frombuffer(raw_bytes, dtype=np.float32)
+                .reshape((edge_res.height, edge_res.width))
+                .copy()
+            )
         else:
             raw_bytes = base64.b64decode(edge_res.payload_b64)
             depth = (
@@ -626,6 +686,14 @@ class DistributedScheduler:
                 .reshape((edge_res.height, edge_res.width))
                 .astype(np.float32)
             )
+        decode_ms = (time.perf_counter() - t_dec0) * 1000.0
+        inf_ms = float(edge_res.inference_ms)
+        self._last_edge_depth_meta = {
+            "inference_ms": round(inf_ms, 2),
+            "network_rtt_ms": round(max(0.0, rtt_ms - inf_ms), 2),
+            "overhead_ms": round(decode_ms, 2),
+            "total_ms": round(max(rtt_ms + decode_ms, inf_ms), 2),
+        }
 
         self.registry.record_job_completion(edge_id, edge_res.inference_ms)
         await self.registry.set_node_activity(edge_id, None)
@@ -667,6 +735,7 @@ class DistributedScheduler:
             await self.registry.set_node_activity(edge_id, None)
             raise
 
+        t_dec_s0 = time.perf_counter()
         raw_bytes = base64.b64decode(edge_res.payload_b64)
         alpha = (
             np.frombuffer(raw_bytes, dtype=np.uint8)
@@ -674,6 +743,14 @@ class DistributedScheduler:
             .astype(np.float32)
             / 255.0
         )
+        seg_dec_ms = (time.perf_counter() - t_dec_s0) * 1000.0
+        inf_ms = float(edge_res.inference_ms)
+        self._last_edge_seg_meta = {
+            "inference_ms": round(inf_ms, 2),
+            "network_rtt_ms": round(max(0.0, rtt_ms - inf_ms), 2),
+            "overhead_ms": round(seg_dec_ms, 2),
+            "total_ms": round(max(rtt_ms + seg_dec_ms, inf_ms), 2),
+        }
         self.registry.record_job_completion(edge_id, edge_res.inference_ms)
         await self.registry.set_node_activity(edge_id, None)
         return alpha, edge_res.inference_ms, f"edge:{edge_res.provider}"
@@ -728,14 +805,29 @@ class DistributedScheduler:
         selected_engine = ""
         routing_reason: str | None = None
         self._last_estimated_fov_deg = None
+        self._last_edge_depth_meta = {}
+        self._last_edge_seg_meta = {}
 
         try:
+            t_prep0 = time.perf_counter()
             rgb = await asyncio.to_thread(decode_image_bytes, image_bytes)
             rgb, capped_bytes = await asyncio.to_thread(_cap_working_rgb, rgb, req.quality)
+            prep_ms = (time.perf_counter() - t_prep0) * 1000.0
             edge_image_bytes = capped_bytes if capped_bytes is not None else image_bytes
             edge_ready = self.registry.is_edge_healthy()
             primary_id = self.registry.primary_node_id
             edge_id = self.registry.edge_node_id
+            stages.append(
+                StageExecution(
+                    stage="image_prep",
+                    node_id=primary_id,
+                    backend="Pillow-ExifResize",
+                    duration_ms=round(prep_ms, 2),
+                    inference_ms=round(prep_ms, 2),
+                    detail=f"{rgb.shape[1]}x{rgb.shape[0]} ({req.quality})",
+                )
+            )
+            hook_ctx = HookContext(job_id=jid, stage="pre_depth", request=req, rgb=rgb)
 
             # Task-aware automatic scene & SOTA model router
             from ternary_ai.ai.gen3d_gpu import is_hunyuan3d_available
@@ -768,6 +860,9 @@ class DistributedScheduler:
             detected_scene = decision.detected_scene
             selected_engine = decision.engine
             routing_reason = decision.reason
+            await self.hook_registry.run("pre_depth", hook_ctx)
+            if hook_ctx.rgb is not None:
+                rgb = hook_ctx.rgb
 
             await self._emit(
                 JobEvent(
@@ -792,14 +887,16 @@ class DistributedScheduler:
                     # Step 1: Isolate subject with microdesktop BiRefNet (or local fallback)
                     if edge_ready and policy == "auto":
                         try:
+                            await self.hook_registry.run("pre_matting", hook_ctx)
                             e_mask, s_ms, seg_backend = await self._run_edge_segment(edge_image_bytes)
                             nodes_used.append(edge_id)
                             stages.append(
-                                StageExecution(
-                                    stage="foreground_segmentation",
-                                    node_id=edge_id,
-                                    backend=seg_backend,
-                                    duration_ms=round(s_ms, 2),
+                                self._make_edge_stage(
+                                    "foreground_segmentation",
+                                    edge_id,
+                                    seg_backend,
+                                    s_ms,
+                                    self._last_edge_seg_meta,
                                     detail="edge BiRefNet cutout for 360° gen",
                                 )
                             )
@@ -1011,11 +1108,12 @@ class DistributedScheduler:
                             depth, d_ms, d_backend, d_model, codec_stats = depth_out
                             e_mask, s_ms, seg_backend = seg_out
                             stages.append(
-                                StageExecution(
-                                    stage="foreground_segmentation",
-                                    node_id=edge_id,
-                                    backend=seg_backend,
-                                    duration_ms=round(s_ms, 2),
+                                self._make_edge_stage(
+                                    "foreground_segmentation",
+                                    edge_id,
+                                    seg_backend,
+                                    s_ms,
+                                    self._last_edge_seg_meta,
                                     detail="edge offload matting",
                                 )
                             )
@@ -1051,15 +1149,15 @@ class DistributedScheduler:
                             )
                         execution_mode = "edge_offload"
                         nodes_used.append(edge_id)
-                        stages.insert(
-                            0,
-                            StageExecution(
-                                stage="depth_estimation",
-                                node_id=edge_id,
-                                backend=d_backend,
-                                duration_ms=round(d_ms, 2),
+                        stages.append(
+                            self._make_edge_stage(
+                                "depth_estimation",
+                                edge_id,
+                                d_backend,
+                                d_ms,
+                                self._last_edge_depth_meta,
                                 detail=d_model,
-                            ),
+                            )
                         )
                     except Exception as exc:
                         failover_triggered = True
@@ -1167,11 +1265,12 @@ class DistributedScheduler:
                         e_mask, s_ms, seg_backend = edge_seg_out
                         nodes_used.append(edge_id)
                         stages.append(
-                            StageExecution(
-                                stage="foreground_segmentation",
-                                node_id=edge_id,
-                                backend=seg_backend,
-                                duration_ms=round(s_ms, 2),
+                            self._make_edge_stage(
+                                "foreground_segmentation",
+                                edge_id,
+                                seg_backend,
+                                s_ms,
+                                self._last_edge_seg_meta,
                                 detail="parallel edge offload",
                             )
                         )
@@ -1255,40 +1354,17 @@ class DistributedScheduler:
                 )
             )
 
-            # Balanced-ternary 5-trit/byte codec telemetry (and optional ECC)
-            if req.ternary_compress and codec_stats is None:
-                t_codec = time.perf_counter()
-                from ternary_ai.ternary_core.quantizer import encode_depth_ternary
-
-                encoded = await asyncio.to_thread(
-                    encode_depth_ternary, depth, use_ecc=req.ternary_ecc
-                )
-                codec_ms = (time.perf_counter() - t_codec) * 1000.0
-                codec_stats = TernaryCodecStats(
-                    enabled=True,
-                    ecc_enabled=bool(encoded.get("ecc_enabled", req.ternary_ecc)),
-                    orig_bytes=int(encoded.get("orig_bytes", depth.nbytes)),
-                    packed_bytes=int(encoded.get("packed_bytes", 0)),
-                    compression_ratio=float(encoded.get("compression_ratio", 1.0)),
-                    psnr_db=float(encoded.get("psnr_db", 0.0)),
-                    tile_size=int(encoded.get("tile_size", 32)),
-                    shape=[int(x) for x in encoded.get("shape", list(depth.shape))],
-                    transport_used=False,
-                )
-                stages.append(
-                    StageExecution(
-                        stage="ternary_codec",
-                        node_id=primary_id,
-                        backend="TernaryCore-5trit",
-                        duration_ms=round(codec_ms, 2),
-                        detail=f"{codec_stats.compression_ratio:.1f}x / {codec_stats.psnr_db:.1f} dB",
-                    )
-                )
+            # Master depth stays pure float32 from Depth Pro through meshing & export.
+            # Ternary codec runs post-mesh for topology mask packing & streaming telemetry only.
 
             # Use microdesktop's neural BiRefNet matte if already computed off-node; otherwise
             # fall back to local cached RMBG-1.4 CUDA for razor-sharp Two-Layer LDM / 360° silhouettes
+            hook_ctx.depth = depth
             fg_subject_mask: np.ndarray | None = edge_neural_matte
             has_snips = bool(req.snip_regions)
+            await self.hook_registry.run("pre_matting", hook_ctx)
+            if hook_ctx.alpha_mask is not None and alpha_mask is None:
+                alpha_mask = hook_ctx.alpha_mask
             if alpha_mask is None and fg_subject_mask is None and (
                 (req.quality in ("balanced", "high", "ultra") and detected_scene != "landscape")
                 or req.full_360
@@ -1393,6 +1469,8 @@ class DistributedScheduler:
                     oblique_synthesis=req.oblique_synthesis,
                     full_360=req.full_360,
                     user_selected_mask=user_selected_mask,
+                    auto_repair=req.auto_repair,
+                    scene_preset=req.scene_preset,
                 )
             except TypeError:
                 mesh_result = await asyncio.to_thread(
@@ -1414,31 +1492,141 @@ class DistributedScheduler:
                 await self.registry.set_node_activity(primary_id, None)
             mesh_ms = (time.perf_counter() - t_mesh) * 1000.0
             geom_backend = str(getattr(mesh_result, "geometry_backend", "cpu"))
+            hook_ctx.mesh_result = mesh_result
+            await self.hook_registry.run("post_mesh", hook_ctx)
+
+            # Post-mesh Ternary Topology Mask packing + hybrid streaming packet (never mutates master mesh!)
+            if req.ternary_compress and codec_stats is None:
+                t_codec = time.perf_counter()
+                from ternary_ai.ternary_core.depth_mask import compute_semantic_ternary_topology_mask
+                from ternary_ai.ternary_core.quantizer import (
+                    encode_depth_hybrid_stream,
+                    encode_ternary_mask,
+                )
+
+                topo_mask = getattr(builder, "last_topology_mask", None)
+                if topo_mask is None:
+                    topo_mask = await asyncio.to_thread(
+                        compute_semantic_ternary_topology_mask,
+                        depth,
+                        threshold=req.discontinuity_threshold,
+                        depth_scale=req.depth_scale,
+                    )
+                encoded_mask = await asyncio.to_thread(
+                    encode_ternary_mask, topo_mask, use_ecc=req.ternary_ecc
+                )
+                encoded_stream = await asyncio.to_thread(
+                    encode_depth_hybrid_stream, depth, use_ecc=req.ternary_ecc
+                )
+                codec_ms = (time.perf_counter() - t_codec) * 1000.0
+                codec_stats = TernaryCodecStats(
+                    enabled=True,
+                    ecc_enabled=bool(encoded_mask.get("ecc_enabled", req.ternary_ecc)),
+                    orig_bytes=int(encoded_stream.get("orig_bytes", depth.nbytes)),
+                    packed_bytes=int(encoded_stream.get("packed_bytes", 0))
+                    + int(encoded_mask.get("packed_bytes", 0)),
+                    compression_ratio=float(encoded_stream.get("compression_ratio", 1.0)),
+                    psnr_db=float(encoded_stream.get("psnr_db", 0.0)),
+                    tile_size=int(encoded_stream.get("tile_size", 32)),
+                    shape=[int(x) for x in encoded_stream.get("shape", list(depth.shape))],
+                    transport_used=False,
+                )
+                stages.append(
+                    StageExecution(
+                        stage="ternary_codec",
+                        node_id=primary_id,
+                        backend="TernaryCore-HybridMask",
+                        duration_ms=round(codec_ms, 2),
+                        detail=f"mask={encoded_mask['compression_ratio']:.1f}x / stream={codec_stats.psnr_db:.1f} dB",
+                    )
+                )
 
             if primary_id not in nodes_used:
                 nodes_used.append(primary_id)
-            stages.append(
-                StageExecution(
-                    stage="mesh_reconstruction",
-                    node_id=primary_id,
-                    backend=f"MeshBuilder-PBR ({geom_backend.upper()})",
-                    duration_ms=round(mesh_ms, 2),
-                    detail=f"grid={effective_grid}, 360={bool(getattr(mesh_result, 'full_360', False))}, formats={','.join(req.export_formats)}",
+            sub_timings = getattr(mesh_result, "stage_timings_ms", None) or {}
+            if sub_timings:
+                if "pbr_bake_ms" in sub_timings:
+                    stages.append(
+                        StageExecution(
+                            stage="normal_pbr_bake",
+                            node_id=primary_id,
+                            backend="NormalBaker-Metric",
+                            duration_ms=float(sub_timings["pbr_bake_ms"]),
+                            inference_ms=float(sub_timings["pbr_bake_ms"]),
+                            detail=f"fov={effective_fov:.1f}deg, scale={req.depth_scale:.2f}",
+                        )
+                    )
+                if "geometry_ms" in sub_timings:
+                    stages.append(
+                        StageExecution(
+                            stage="mesh_reconstruction",
+                            node_id=primary_id,
+                            backend=f"MeshBuilder-PBR ({geom_backend.upper()})",
+                            duration_ms=float(sub_timings["geometry_ms"]),
+                            inference_ms=float(sub_timings["geometry_ms"]),
+                            detail=f"grid={effective_grid}, 360={bool(getattr(mesh_result, 'full_360', False))}",
+                        )
+                    )
+                if "repair_health_ms" in sub_timings:
+                    stages.append(
+                        StageExecution(
+                            stage="mesh_health_repair",
+                            node_id=primary_id,
+                            backend="MeshHealth",
+                            duration_ms=float(sub_timings["repair_health_ms"]),
+                            inference_ms=float(sub_timings["repair_health_ms"]),
+                            detail=f"auto_repair={'on' if req.auto_repair else 'off'}",
+                        )
+                    )
+                if "export_ms" in sub_timings:
+                    stages.append(
+                        StageExecution(
+                            stage="export",
+                            node_id=primary_id,
+                            backend="GLB/OBJ/PLY",
+                            duration_ms=float(sub_timings["export_ms"]),
+                            inference_ms=float(sub_timings["export_ms"]),
+                            detail=",".join(req.export_formats),
+                        )
+                    )
+            else:
+                stages.append(
+                    StageExecution(
+                        stage="mesh_reconstruction",
+                        node_id=primary_id,
+                        backend=f"MeshBuilder-PBR ({geom_backend.upper()})",
+                        duration_ms=round(mesh_ms, 2),
+                        detail=f"grid={effective_grid}, 360={bool(getattr(mesh_result, 'full_360', False))}, formats={','.join(req.export_formats)}",
+                    )
                 )
-            )
 
             files, v_count, f_count, c_faces = _extract_mesh_files(mesh_result, job_dir)
             urls = {
                 key: f"/api/v1/jobs/{jid}/files/{fname}"
                 for key, fname in files.items()
             }
-            # Expose on-demand OBJ/PLY download endpoints whenever GLB exists so interactive
-            # Studio renders stay GLB-fast (~400ms) while still offering instant OBJ/PLY export!
             if "glb" in urls:
                 urls.setdefault("obj", f"/api/v1/jobs/{jid}/files/{jid}.obj")
                 urls.setdefault("ply", f"/api/v1/jobs/{jid}/files/{jid}.ply")
 
+            await self.hook_registry.run("pre_export", hook_ctx)
+            mesh_health_dict = getattr(mesh_result, "mesh_health", None) or None
+            combined_warnings = list(getattr(mesh_result, "warnings", None) or [])
+            for hw in hook_ctx.warnings:
+                if hw not in combined_warnings:
+                    combined_warnings.append(hw)
+
             total_ms = (time.perf_counter() - t_start) * 1000.0
+            timing_breakdown: dict[str, float] = {
+                "total_ms": round(total_ms, 2),
+            }
+            for st in stages:
+                timing_breakdown[f"{st.stage}_ms"] = round(
+                    timing_breakdown.get(f"{st.stage}_ms", 0.0) + float(st.duration_ms), 2
+                )
+                if st.network_rtt_ms is not None:
+                    timing_breakdown[f"{st.stage}_rtt_ms"] = round(float(st.network_rtt_ms), 2)
+
             completed = ReconstructResponse(
                 job_id=jid,
                 status="completed",
@@ -1467,6 +1655,10 @@ class DistributedScheduler:
                 oblique_synthesis=bool(getattr(mesh_result, "oblique_synthesis", False)),
                 head_yaw_deg=getattr(mesh_result, "head_yaw_deg", None),
                 snip_region_count=len(req.snip_regions),
+                preset_id=req.preset_id,
+                mesh_health=mesh_health_dict,
+                warnings=combined_warnings,
+                timing_breakdown=timing_breakdown,
                 depth_backend=d_backend,
                 depth_model=d_model,
                 segmentation_backend=seg_backend,
@@ -1671,3 +1863,45 @@ class DistributedScheduler:
             )
         )
         return batch_res
+
+    async def reconstruct_sweep(
+        self,
+        image_bytes: bytes,
+        base_request: ReconstructRequest | None = None,
+        variants: list[dict[str, Any]] | None = None,
+        *,
+        source_name: str = "sweep.png",
+    ) -> BatchResult:
+        """Run a multi-configuration parameter sweep on a single image and return comparative results."""
+        sweep_id = f"sweep_{uuid.uuid4().hex[:10]}"
+        base_req = base_request or ReconstructRequest(
+            quality=getattr(self.settings, "default_quality", "balanced"),
+            routing_policy=getattr(self.settings, "routing_policy", "auto"),
+        )
+        cfg_list = variants if variants else [{}]
+        t0 = time.perf_counter()
+        jobs: list[ReconstructResponse] = []
+        node_counts: dict[str, int] = {}
+
+        for idx, patch in enumerate(cfg_list):
+            upd = dict(patch or {})
+            upd.setdefault("source_name", f"{source_name}#v{idx + 1}")
+            item_req = base_req.model_copy(update=upd)
+            res = await self.reconstruct(image_bytes, item_req)
+            jobs.append(res)
+            lead_node = res.nodes_used[0] if res.nodes_used else self.registry.primary_node_id
+            node_counts[lead_node] = node_counts.get(lead_node, 0) + 1
+
+        succeeded = sum(1 for j in jobs if j.status == "completed")
+        failed = len(jobs) - succeeded
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return BatchResult(
+            batch_id=sweep_id,
+            total_items=len(cfg_list),
+            succeeded=succeeded,
+            failed=failed,
+            total_ms=total_ms,
+            nodes_used=sorted(node_counts.keys()),
+            node_item_counts=node_counts,
+            jobs=jobs,
+        )

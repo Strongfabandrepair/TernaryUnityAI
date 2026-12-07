@@ -17,7 +17,13 @@ from ternary_ai.ai.head_3dmm_360 import (
     fit_3dmm_head_pose,
     synthesize_oblique_unwrapped_foreground,
 )
+from ternary_ai.ai.normal_baker import (
+    bake_pbr_maps,
+    compute_focal_length_px,
+    disparity_to_z,
+)
 from ternary_ai.ai.mesh_builder import MeshBuilder, MeshBuildResult, compute_pbr_maps, depth_to_colormap
+from ternary_ai.ai.mesh_health import MeshHealthReport, analyze_mesh_health, repair_mesh_topology
 from ternary_ai.ai.models import (
     MODEL_REGISTRY,
     QUALITY_TO_HF_MODEL,
@@ -54,20 +60,24 @@ __all__ = [
     "MODEL_REGISTRY",
     "MeshBuildResult",
     "MeshBuilder",
+    "MeshHealthReport",
     "ModelSpec",
     "ONNXDepthEstimator",
     "PROVIDER_PRIORITY",
     "QUALITY_TO_HF_MODEL",
     "XDNA2QuantProfile",
     "XDNA2_QUANT_PROFILES",
+    "bake_pbr_maps",
     "bilateral_depth_gpu",
     "build_closed_360_back_shell",
     "build_vitisai_provider_options",
+    "compute_focal_length_px",
     "compute_pbr_maps",
     "compute_sha256",
     "depth_to_colormap",
     "detect_ear_protrusion_mask",
     "detect_xdna2_environment",
+    "disparity_to_z",
     "ensure_model",
     "fit_3dmm_head_pose",
     "fit_ransac_line_gpu",
@@ -83,6 +93,8 @@ __all__ = [
     "rasterize_snip_regions",
     "refine_snip_selection",
     "render_snip_preview_overlay",
+    "repair_mesh_topology",
+    "analyze_mesh_health",
     "resolve_cached_model_path",
     "select_onnx_providers",
     "solve_harmonic_interpolation_gpu",

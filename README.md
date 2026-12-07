@@ -8,7 +8,7 @@
   <a href="https://onnxruntime.ai/"><img src="https://img.shields.io/badge/ONNX%20Runtime-VitisAI%20%7C%20DirectML-005CED?style=for-the-badge&logo=onnx&logoColor=white" alt="ONNX Runtime" /></a>
   <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/FastAPI-Web%20Studio%20%26%20WS-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" /></a>
   <a href="UnityProject/README.md"><img src="https://img.shields.io/badge/Unity%20URP-2022.3%20LTS%20%7C%20Unity%206%20%7C%20Quest%203-000000?style=for-the-badge&logo=unity&logoColor=white" alt="Unity URP Quest 3" /></a>
-  <a href="tests/"><img src="https://img.shields.io/badge/Tests-93%2F93%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 93/93 Passed" /></a>
+  <a href="tests/"><img src="https://img.shields.io/badge/Tests-103%2F103%20Passed-10B981?style=for-the-badge&logo=pytest&logoColor=white" alt="Pytest 103/103 Passed" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-D8A456?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -105,7 +105,14 @@ Key v2.3.2 – v2.3.3 optimization fixes included in **`93.59 / 100`**:
 
 ## v2.1 – v2.3 Spatial Reconstruction, Multi-Model SOTA Router & Studio Upgrades
 
-All major pipeline, multi-model routing, UI, and edge-service upgrades are verified end-to-end (**93/93 pytest passing**):
+All major pipeline, multi-model routing, hybrid Float32/Ternary geometry, UI, and edge-service upgrades are verified end-to-end (**103/103 pytest passing**: 101 core/integration/E2E tests + 2 automated Phase 3 portrait mesh quality & hybrid codec tests):
+
+* **Hybrid Float32 / Ternary Portrait Continuity (`v2.3.4`)**:
+  * **Pure `float32` Geometry Core (`depth_gpu.py`, `mesh_builder.py`, `scheduler.py`)**: Keeps Depth Pro's `fusion_stage` in `bfloat16`/`float16` (`eff_chunk=8`) and casts only the final `head` + `fused.float()` to `torch.float32`, eliminating BF16 contour terracing (**`1,020` -> `197,025` unique face ROI depth values**, 193× gain) at **`3.76 GB` peak VRAM**.
+  * **Joint Guided Depth-to-Matte Fusion (`depth_matte_fusion.py`)**: Aligns `microdesktop` BiRefNet alpha with `cyberpowerpc` `float32` depth via Fast Guided Filtering (RGB + alpha guidance) and morphological depth-edge snapping.
+  * **Semantic Ternary Topology Mask & Post-Mesh Streaming (`depth_mask.py`, `quantizer.py`, `ecc.py`)**: Repurposes Ternary logic to a scale-invariant `|∇(1/Z)|` 3-state topology mask (`-1` background, `0` protected foreground/face interior, `+1` true occlusion seam) plus post-mesh lossless mask packing and delta-`uint16` + zlib hybrid residual streaming (`> 88 dB` PSNR, vectorized GF(3) SECDED ECC) without mutating exported master geometry.
+  * **Min-Gradient Triangulation, Masked Taubin & Clean Normals (`mesh_builder.py`, `mesh_health.py`, `gpu_geometry.py`, `head_3dmm_360.py`, `normal_baker.py`)**: Min-gradient quad diagonal splitting, masked Taubin smoothing strictly on `ternary_grid == 0`, `>= 16 px` cosine-feathered 3DMM oblique synthesis, `[0, 1]` relief boost tapering, angle- and area-weighted vertex normals, `< 0.5%` micro-island pruning, and curvature-continuous sagitta hole filling.
+  * **Measured Portrait Results (`IMG_1147.JPG` Portrait/High)**: Warm runtime **`10.93 s`** (`6.50–11.51 s` warm, **`6.65 s`** isolated, down from `68.11 s` Studio / `18.60 s` headless), **`0`** interior culled triangles, **`1`** connected foreground component, **`0`** non-manifold edges/holes, and **`0.457%`** face dihedral jumps `> 20°` (detailed in [`artifacts/final_report.md`](artifacts/final_report.md)).
 
 0. **Task-Aware Multi-Model SOTA Router & Edge-First Multitasking Offload (`scene_router.py`, `moge_gpu.py`, `gen3d_gpu.py`, `depth_gpu.py`, `edge_server.py`)**:
    - **Portraits / Ultra** → **Apple Depth Pro (`apple/DepthPro-hf`)** on RTX 5070 (`use_fast=True` `DepthProImageProcessorFast`, 1536×1536 metric depth + auto camera FOV) + parallel **`BiRefNet ONNX FP16`** matting on `microdesktop`.
@@ -123,17 +130,18 @@ All major pipeline, multi-model routing, UI, and edge-service upgrades are verif
 
 ---
 
-## Known Limitations & Roadmap
+## Known Limitations & Recommended Next Steps
 
-Because TernaryUnityAI reconstructs 3D geometry from a **single monocular 2D photograph** at interactive (<1 s–3 s) latency, several physical and runtime boundaries remain by design:
+Because TernaryUnityAI reconstructs 3D geometry from a **single monocular 2D photograph** at interactive latency, several physical and runtime boundaries remain by design:
 
-| Area | Current Behavior / Limitation | Best Practice & Planned Direction |
+| Area | Current Behavior / Limitation | Best Practice & Recommended Next Steps |
 | :--- | :--- | :--- |
-| **360° Rear-Side Hallucination** | For isolated single objects & snipped props (`scene_preset="object_360"` or `full_360=True` + cutout), **Hunyuan3D-2mini Turbo** generates true watertight 360° geometry with front-photo projection + smooth harmonic rear color wrap; full-scene portraits use 3DMM/harmonic rear shells. Unseen back-side markings (e.g., text on the back of a shirt) are still inferred rather than observed. | Use **Isolated 3D Prop** (`object_360`) or snip a single object for true generative 360° geometry, and **Natural Portrait** for full-scene portraits. |
-| **Cluttered High-Angle Outdoor Scenes & Fine Transparency** | Semi-transparent glass, chain-link fences, backlit wispy hair, or tightly overlapping limbs/furniture at extreme `±75°–90°` grazing silhouettes can still show minor monocular depth roll-off. | Use the **Snipping Tool** (`+ Keep Item` / `− Cut Out`) with **Isolated 3D Prop** + **Full 360°** for the cleanest standalone 360° orbit on busy photographs. |
-| **Planar Background Layer (Layer A)** | Full-scene Two-Layer LDM models the background sheet using 1–2 GPU RANSAC planes; multi-object outdoor terrain left outside the foreground mask flattens toward the dominant ground/wall plane. | Snip additional foreground/mid-ground objects into Layer B with **Keep Item**, or switch to **Isolated 3D Prop** when only the subject is needed. |
-| **Native AMD XDNA 2 NPU Runtime** | `microdesktop` (Beelink SER9) now runs inside an isolated `.venv-xdna2` with **AMD Ryzen AI 1.6.1** (`VitisAIExecutionProvider` + `DmlExecutionProvider` both active; `quicktest.py` passes **398 NPU ops** on Strix Point XDNA 2). However, VAIP 1.6.1 currently partitions only **2.83%** of Depth Anything V2's ViT/DPT graph onto AIE due to `ConvTranspose`/loop subgraph fallback (`~508 ms` CPU fallback vs `~64 ms` Radeon 890M FP16 DirectML). | Keep `NpuProfile = fp16_dml` active by default for ~64 ms DirectML throughput while retaining cached XDNA 2 `A16W8`/`A8W8` INT8 ONNX models (`ternary-ai quantize-npu`) for opt-in testing or future Ryzen AI VAIP updates. |
-| **Cold Start & Model Switching** | First cold load of `Depth Pro` / `MoGe-2` / `Big-LaMa` takes ~4–10 s from disk; subsequent switches swap between RTX 5070 VRAM and CPU RAM cleanly, and stage-wise Depth Pro streaming caps `iter_003` total peak VRAM at **`7.81 GB` (`4.23 GB` free headroom)** on 12 GB GPUs. Writing optional ASCII `.obj`/`.ply` adds ~1–1.4 s on 512-grid meshes; interactive Studio renders `.glb` eagerly and converts `.obj`/`.ply` lazily on download. | Keep Web Studio running for warm CPU-RAM / VRAM caching, enable **Low-VRAM Fast Portrait** (`Depth-Anything-V2-Large`) if running heavy GPU apps concurrently, and request `glb`-only when streaming interactively into Unity / Quest 3. |
+| **Cold Model-Load Startup (`DepthPro-hf`)** | Initial process startup loads ~1.9 GB `DepthPro-hf` weights and compiles initial CUDA kernels once (`~15–38 s` `warmup_ms` on Windows); subsequent warm `High` portrait builds run in **6.5–11.5 s** (**4.1–6.6 s** isolated). | Keep the Web Studio server running (`ternary-ai serve`) as a warm daemon. **Next step:** add an optional background startup pre-warm hook for `DepthPro-hf` when VRAM headroom allows. |
+| **360° Rear-Side Extrapolation** | Isolated props (`object_360`) use **Hunyuan3D-2mini Turbo** for watertight 360° geometry; single-view portraits with `full_360=false` infer unseen back-side depth behind `±35°+` silhouettes. | Use **Isolated 3D Prop** (`object_360`) or enable `full_360=true` when full 360° orbits are needed; use **Natural Portrait** for frontal/oblique depth-relief portraits. |
+| **Fine Hair vs. Matte Edge Alignment** | Fast Guided Filtering + 3 px snapping cleans shoulder/collar bleed, while wispy backlit hair strands can still exhibit minor depth-to-alpha offset (`IoU ≈ 0.256`). | Use the **Snipping Tool** (`+ Keep Item` / `− Cut Out`) on complex backlit hair or overlapping limbs. **Next step:** evaluate higher-resolution `1024px` matting guidance when VRAM > 6 GB is free. |
+| **Planar Background Layer (Layer A)** | Full-scene Two-Layer LDM models the background sheet using 1–2 GPU RANSAC planes; multi-object outdoor terrain left outside the foreground mask flattens toward the dominant ground/wall plane. | Snip additional mid-ground objects into Layer B with **Keep Item**, or enable **Foreground Isolation** when only the subject is needed. |
+| **Native AMD XDNA 2 NPU Runtime** | `microdesktop` (Beelink SER9) runs **AMD Ryzen AI 1.6.1** (`VitisAIExecutionProvider` + `DmlExecutionProvider`), but VAIP 1.6.1 currently partitions only **2.83%** of Depth Anything V2's ViT/DPT graph onto AIE (`~508 ms` CPU fallback vs `~64 ms` Radeon 890M FP16 DirectML). | Keep `NpuProfile = fp16_dml` active by default for ~64 ms DirectML throughput while retaining cached XDNA 2 INT8 ONNX models. **Next step:** re-benchmark Depth Anything V2 ONNX partitioning on newer Ryzen AI VAIP releases. |
+| **Framework Deprecations (`torch.jit.load` & FastAPI `on_event`)** | `big-lama.pt` loads via `torch.jit.load` and `edge_server.py` uses `@app.on_event("startup")`, emitting non-fatal deprecation warnings in PyTorch 2.11 / FastAPI. | **Next step:** migrate `edge_server.py` startup to FastAPI `lifespan` context handlers and export `big-lama` via `torch.export` / AOTInductor when upgrading PyTorch. |
 
 ---
 
@@ -213,21 +221,24 @@ Verify the full two-node cluster and RTX 5070 `sm_120` CUDA kernels:
 ```text
 TernaryUnityAI/
 ├── ternary_ai/
-│   ├── ternary_core/        # Balanced ternary primitives, ALU, 30-op VM, SECDED ECC, 5-trit codec, {-1,0,+1} mask
-│   ├── ai/                  # GPU/ONNX Depth Anything V2, RMBG-1.4/BiRefNet, snip_selector, gpu_geometry, head_3dmm_360, xdna2_npu, MeshBuilder
+│   ├── ternary_core/        # Balanced ternary primitives, ALU, 30-op VM, batch SECDED ECC, hybrid/5-trit codecs, semantic {-1,0,+1} mask
+│   ├── ai/                  # GPU/ONNX Depth Pro/MoGe-2/DA-V2, depth_matte_fusion, mesh_health, normal_baker, gpu_geometry, head_3dmm_360, MeshBuilder
 │   ├── distributed/         # NodeRegistry, circuit breaker, DistributedScheduler, edge_server (:8091), telemetry, legacy ZMQ
-│   ├── server/              # FastAPI REST + WebSocket server and Precision Industrial Atelier Three.js Web Studio UI (+ snip-tool.js)
+│   ├── server/              # FastAPI REST + WebSocket server and Obsidian-Aurora Three.js Web Studio UI (+ snip-tool.js, inspector-tools.js)
 │   ├── cli.py               # `ternary-ai` CLI (serve, edge, reconstruct, batch, doctor, download-models, quantize-npu, benchmark)
+│   ├── presets.py           # Built-in & custom reconstruction preset loader (`config/presets.yaml`)
 │   └── config.py            # Pydantic Settings (`TERNARY_*` env vars + YAML cluster config)
 ├── UnityProject/            # Unity 2022.3 LTS / Unity 6 URP + Meta Quest 3 OpenXR/XR Hands + glTFast client
+├── tools/                   # Headless portrait mesh diagnostics & CUDA 4-view renderer (`diagnose_portrait_mesh.py`)
+├── artifacts/               # Portrait continuity audit, loop log, baseline/final diagnostics JSONs & reports
 ├── scripts/                 # Closed-loop benchmark & continuity scoring (`bench_loop.py`, `mesh_metrics.py`)
 ├── reports/                 # Saved iteration scorecards (`iter_000.json` -> `iter_003.json`)
 ├── deployment/              # PowerShell installers for cyberpowerpc, microdesktop, NSSM edge service, and SSH remote deploy
-├── config/                  # `cluster.example.yaml` (copy to gitignored `cluster.yaml`)
+├── config/                  # `presets.yaml` and `cluster.example.yaml` (copy to gitignored `cluster.yaml`)
 ├── examples/sample_scenes/  # Built-in 1024x768 showcase scenes (studio_sculpture, cyber_archway, mountain_vista)
 ├── assets/branding/         # Vector logo, icon suite, hero banner, and architecture diagram
 ├── docs/                    # Architecture, Installation, Usage, and API Reference guides
-└── tests/                   # Pytest suites (TernaryCore, AI Pipeline, v2.1–v2.3 Optimization Regressions, Snip Selector, Distributed Server)
+└── tests/                   # Pytest suites (TernaryCore, AI Pipeline, Portrait Mesh Quality Gates, Studio Upgrades, Distributed Server)
 ```
 
 ---

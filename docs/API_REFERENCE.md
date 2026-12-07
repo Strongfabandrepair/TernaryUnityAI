@@ -113,7 +113,7 @@ Reconstructs an uploaded 2D image (`multipart/form-data`) into 3D PBR meshes (`.
 | `full_360` | bool | `false` | `true` / `false` | Synthesize watertight 360° back shell & coherent row-banded rear texture; back-face culls background plane for unobstructed 180° orbits |
 | `snip_regions` | JSON string | `null` | `list[SnipRegion]` | Optional normalized `[0, 1]` user snip regions (`kind`: `rect`/`lasso`/`brush`, `mode`: `include`/`exclude`) selecting specific items to isolate or exclude |
 | `snip_smart_snap` | bool | `true` | `true` / `false` | Snap snip regions tightly to object edges via RMBG-1.4 + OpenCV GrabCut + depth pruning (`false` = exact manual cutout) |
-| `ternary_compress` | bool | `true` | `true` / `false` | Enable 5-trit/byte ternary depth codec & telemetry |
+| `ternary_compress` | bool | `true` | `true` / `false` | Enable post-mesh ternary topology mask & hybrid residual stream telemetry (never degrades master `float32` geometry) |
 | `ternary_ecc` | bool | `false` | `true` / `false` | Enable GF(3) SECDED single-trit correction + double-trit detection |
 | `export_formats` | string | `"glb,obj,ply"` | Comma-separated `glb`, `obj`, `ply` | Output 3D formats to emit |
 
@@ -187,6 +187,16 @@ curl -X POST http://localhost:8080/api/v1/reconstruct \
   "culled_faces": 3267,
   "camera_z": 1.62,
   "fov_deg": 55.0,
+  "mesh_health": {
+    "component_count": 2,
+    "interior_hole_count": 0,
+    "non_manifold_edge_count": 0,
+    "degenerate_face_count": 0,
+    "interior_culled_faces": 0,
+    "islands_removed": 0,
+    "holes_filled": 0,
+    "status": "healthy"
+  },
   "depth_backend": "pytorch-cuda",
   "depth_model": "depth-v2-large-hf",
   "segmentation_backend": "edge:depth-saliency-fallback",
@@ -279,8 +289,8 @@ Returns live edge host telemetry (`hostname`, `cpu_percent`, `ram_used_gb`, `ram
 
 #### `POST /edge/v1/depth`
 Runs lightweight ONNX monocular depth estimation (`depth-v2-small-onnx`) and returns `EdgeInferenceResponse`.
-* **Form fields**: `file` (image), `ternary_compress` (bool, default `false`), `ternary_ecc` (bool, default `false`).
-* **Encoding**: `"ternary_5trit"` (5 trits/byte + `ternary_meta`) when `ternary_compress=true`, else `"float16_b64"`.
+* **Form fields**: `file` (image), `ternary_compress` (bool, default `false`), `ternary_ecc` (bool, default `false`), `stream_mode` (string, default `"legacy"`, or `"hybrid"`).
+* **Encoding**: `"ternary_5trit"` when `ternary_compress=true` with `stream_mode="legacy"` (default backward-compatible mode), `"hybrid_f16_ternary"` (`> 88 dB` lossless-grade delta+residual stream) when `ternary_compress=true` and `stream_mode="hybrid"`, `"float32_b64"`, or `"float16_b64"` when `ternary_compress=false`.
 
 ```bash
 curl -X POST http://microdesktop:8091/edge/v1/depth \

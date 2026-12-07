@@ -372,3 +372,84 @@ def test_xdna2_stx_discovery_and_onnx_family_selection(tmp_path: Path) -> None:
         assert seg._try_load_onnx() is True
     assert captured_prefs == ["DmlExecutionProvider"]
 
+
+def test_index_html_labels_and_help_popover_css_integrity() -> None:
+    """Ensure HTML form labels/inputs, data-help keys, and #help-popover CSS stay valid."""
+    from html.parser import HTMLParser
+    import re
+    from pathlib import Path
+
+    static_dir = Path(__file__).resolve().parents[1] / "ternary_ai" / "server" / "static"
+    html_text = (static_dir / "index.html").read_text(encoding="utf-8")
+    css_text = (static_dir / "styles.css").read_text(encoding="utf-8")
+    guide_text = (static_dir / "settings-guide.js").read_text(encoding="utf-8")
+
+    class _Inspector(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.ids: set[str] = set()
+            self.labels: list[dict] = []
+            self.controls: list[dict] = []
+            self.help_keys: list[str] = []
+            self._label_stack: list[dict] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            attr_map = dict(attrs)
+            if attr_map.get("id"):
+                self.ids.add(attr_map["id"])
+            if attr_map.get("data-help"):
+                self.help_keys.append(attr_map["data-help"])
+            if tag == "label":
+                entry = {
+                    "for": attr_map.get("for"),
+                    "aria_label": attr_map.get("aria-label"),
+                    "has_nested_control": False,
+                }
+                self.labels.append(entry)
+                self._label_stack.append(entry)
+            elif tag in {"input", "select", "textarea"}:
+                if self._label_stack:
+                    self._label_stack[-1]["has_nested_control"] = True
+                self.controls.append(
+                    {
+                        "tag": tag,
+                        "id": attr_map.get("id"),
+                        "name": attr_map.get("name"),
+                        "aria_label": attr_map.get("aria-label"),
+                        "aria_labelledby": attr_map.get("aria-labelledby"),
+                        "nested_in_label": bool(self._label_stack),
+                    }
+                )
+
+        def handle_endtag(self, tag: str) -> None:
+            if tag == "label" and self._label_stack:
+                self._label_stack.pop()
+
+    parser = _Inspector()
+    parser.feed(html_text)
+
+    for lbl in parser.labels:
+        assert lbl["aria_label"] is None, f"Invalid aria-label on <label>: {lbl}"
+        assert lbl["for"] or lbl["has_nested_control"], f"Orphaned <label>: {lbl}"
+        if lbl["for"]:
+            assert lbl["for"] in parser.ids, f"<label for={lbl['for']!r}> target missing"
+
+    label_fors = {lbl["for"] for lbl in parser.labels if lbl["for"]}
+    for ctrl in parser.controls:
+        assert ctrl["id"] or ctrl["name"], f"Control missing id/name: {ctrl}"
+        has_accessible_name = (
+            bool(ctrl["aria_label"])
+            or bool(ctrl["aria_labelledby"])
+            or ctrl["nested_in_label"]
+            or (ctrl["id"] in label_fors if ctrl["id"] else False)
+        )
+        assert has_accessible_name, f"Control missing accessible label: {ctrl}"
+
+    defined_help_keys = set(re.findall(r"^\s*([a-zA-Z0-9_]+)\s*:\s*\{", guide_text, flags=re.MULTILINE))
+    for key in parser.help_keys:
+        assert key in defined_help_keys, f"data-help key {key!r} missing in HELP_ENTRIES"
+
+    assert ".spotlight-surface:not(.help-popover)" in css_text
+    assert "position: fixed !important;" in css_text
+    assert "z-index: 1200 !important;" in css_text
+

@@ -236,6 +236,18 @@ export const HELP_ENTRIES = {
     ],
     tip: "Even with this OFF, Studio automatically protects against out-of-memory errors whenever free CUDA VRAM dips below 2.6 GB.",
   },
+  auto_repair: {
+    section: "mesh",
+    tag: "Watertight Guard",
+    title: "Pre-Export Mesh Auto-Repair & Health Validator",
+    summary:
+      "Automatically scans every generated 3D mesh before export, closing small accidental interior tears, removing degenerate zero-area triangles, and lightly smoothing jagged boundary rims.",
+    cases: [
+      "<strong>Keep ON (Recommended):</strong> Guarantees manifold, tear-free GLB/OBJ/PLY exports for Unity, Blender, and Quest 3.",
+      "<strong>Turn OFF:</strong> Inspect raw unmodified triangle connectivity and compare pre- vs post-repair boundary metrics.",
+    ],
+    tip: "Toggle Integrity in the 3D Viewport toolbar to highlight open boundaries (amber), non-manifold edges (crimson), and seams (cyan).",
+  },
   ternary_codec: {
     section: "ternary",
     tag: "20x Compression",

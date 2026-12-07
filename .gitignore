@@ -50,6 +50,11 @@ config/cluster.local.yaml
 *.log
 logs/
 
+# Diagnostic render PNGs (keep JSON/Markdown reports in artifacts/)
+artifacts/iter_*/
+artifacts/baseline_renders/
+artifacts/final_renders/
+
 # Unity generated folders
 UnityProject/Library/
 UnityProject/Temp/

@@ -12,6 +12,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import numpy as np
+
 from ternary_ai.ternary_core.trit import WORD_TRITS, Word, validate_trit
 
 DATA_TRITS: int = WORD_TRITS  # 27
@@ -115,6 +117,60 @@ def _build_secded_tables() -> tuple[tuple[tuple[int, ...], ...], dict[tuple[int,
 
 
 _H_COLS, _SINGLE_ERROR_SYNDROMES = _build_secded_tables()
+_H_DATA_MAT = np.asarray(_H_COLS[:DATA_TRITS], dtype=np.int32)
+_H_FULL_MAT = np.asarray(_H_COLS, dtype=np.int32)
+_POW3_7 = np.asarray([3**r for r in range(PARITY_TRITS)], dtype=np.int32)
+_LUT_POS = np.full(3**PARITY_TRITS, -1, dtype=np.int16)
+_LUT_ERR = np.zeros(3**PARITY_TRITS, dtype=np.int8)
+for _syn_tup, (_pos_i, _err_i) in _SINGLE_ERROR_SYNDROMES.items():
+    _s_idx = int(sum(_syn_tup[r] * (3**r) for r in range(PARITY_TRITS)))
+    _LUT_POS[_s_idx] = _pos_i
+    _LUT_ERR[_s_idx] = _err_i
+
+
+def encode_secded_batch(data_trits: np.ndarray) -> np.ndarray:
+    """Vectorized GF(3) SECDED encoder for ``(N, 27)`` balanced trits -> ``(N, 34)``."""
+    arr = np.asarray(data_trits, dtype=np.int8)
+    if arr.ndim != 2 or arr.shape[1] != DATA_TRITS:
+        raise ValueError(f"Expected shape (N, {DATA_TRITS}), got {arr.shape}")
+    if arr.shape[0] == 0:
+        return np.empty((0, CODEWORD_TRITS), dtype=np.int8)
+    gf_data = np.mod(arr.astype(np.int32), 3)
+    p_gf3 = np.mod(-(gf_data @ _H_DATA_MAT), 3)
+    parity = np.where(p_gf3 == 2, -1, p_gf3).astype(np.int8)
+    return np.concatenate([arr, parity], axis=1)
+
+
+def decode_secded_batch(
+    codewords: np.ndarray,
+    *,
+    raise_on_double: bool = True,
+) -> tuple[np.ndarray, int]:
+    """Vectorized GF(3) SECDED decoder for ``(N, 34)`` codewords -> ``(data_trits (N, 27), corrected_count)``."""
+    cw = np.asarray(codewords, dtype=np.int8)
+    if cw.ndim != 2 or cw.shape[1] != CODEWORD_TRITS:
+        raise ValueError(f"Expected shape (N, {CODEWORD_TRITS}), got {cw.shape}")
+    if cw.shape[0] == 0:
+        return np.empty((0, DATA_TRITS), dtype=np.int8), 0
+
+    gf_cw = np.mod(cw.astype(np.int32), 3)
+    syn = np.mod(gf_cw @ _H_FULL_MAT, 3)
+    syn_idx = syn @ _POW3_7
+    pos_arr = _LUT_POS[syn_idx]
+    double_mask = (syn_idx != 0) & (pos_arr < 0)
+    if raise_on_double and np.any(double_mask):
+        bad_idx = int(np.flatnonzero(double_mask)[0])
+        raise TernaryDoubleError(
+            f"Uncorrectable double-trit ECC error detected at block {bad_idx} (syndrome={tuple(syn[bad_idx].tolist())})"
+        )
+    corr_rows = np.flatnonzero(pos_arr >= 0)
+    if corr_rows.size > 0:
+        corr_pos = pos_arr[corr_rows].astype(np.int64)
+        corr_err = _LUT_ERR[syn_idx[corr_rows]].astype(np.int32)
+        gf_cw[corr_rows, corr_pos] = np.mod(gf_cw[corr_rows, corr_pos] - corr_err, 3)
+    data_gf = gf_cw[:, :DATA_TRITS]
+    data_bal = np.where(data_gf == 2, -1, data_gf).astype(np.int8)
+    return data_bal, int(corr_rows.size)
 
 
 class TernaryDoubleError(ValueError):

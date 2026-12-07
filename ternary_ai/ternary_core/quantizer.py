@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import math
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -18,8 +19,8 @@ import numpy as np
 from ternary_ai.ternary_core.ecc import (
     CODEWORD_TRITS,
     DATA_TRITS,
-    decode_secded,
-    encode_secded,
+    decode_secded_batch,
+    encode_secded_batch,
 )
 
 _POW3 = np.array([1, 3, 9, 27, 81], dtype=np.uint16)
@@ -122,6 +123,43 @@ def _quantize_tile(tile: np.ndarray) -> tuple[np.ndarray, float, float]:
     return q_flat, scale, mean
 
 
+def _quantize_tiles_batch(tiles: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized centered AbsMean + Lloyd-Max balanced ternary quantization over ``(N, K)`` tiles."""
+    n_tiles, k_len = tiles.shape
+    means = tiles.mean(axis=1, dtype=np.float32)
+    centered = tiles - means[:, None]
+    abs_means = np.mean(np.abs(centered), axis=1)
+
+    q = np.clip(np.round(centered / (abs_means[:, None] + 1e-8)), -1.0, 1.0).astype(np.int8)
+    qf = q.astype(np.float32)
+    nz_energy = np.sum(qf * qf, axis=1)
+    scales = np.where(
+        abs_means < 1e-8,
+        0.0,
+        np.where(nz_energy > 0.0, np.sum(centered * qf, axis=1) / np.maximum(nz_energy, 1e-8), abs_means),
+    ).astype(np.float32)
+
+    for _ in range(2):
+        active = scales > 1e-8
+        if not np.any(active):
+            break
+        half_t = (0.5 * np.abs(scales))[:, None]
+        q_new = np.where(centered > half_t, 1, np.where(centered < -half_t, -1, 0)).astype(np.int8)
+        qf_new = q_new.astype(np.float32)
+        nz_new = np.sum(qf_new * qf_new, axis=1)
+        changed = active & (nz_new > 0.0) & np.any(q_new != q, axis=1)
+        if not np.any(changed):
+            break
+        q[changed] = q_new[changed]
+        scales[changed] = (np.sum(centered[changed] * qf_new[changed], axis=1) / nz_new[changed]).astype(np.float32)
+
+    zero_tiles = abs_means < 1e-8
+    if np.any(zero_tiles):
+        q[zero_tiles] = 0
+        scales[zero_tiles] = 0.0
+    return q, scales, means
+
+
 def quantize_ternary(arr: np.ndarray, tile_size: int = 32) -> TernaryPacket:
     """Quantize a float array into balanced trits `{-1, 0, +1}` per tile and pack 5 trits/byte."""
     if tile_size <= 0:
@@ -137,12 +175,27 @@ def quantize_ternary(arr: np.ndarray, tile_size: int = 32) -> TernaryPacket:
             means=np.empty(0, dtype=np.float32),
         )
 
-    trit_chunks: list[np.ndarray] = []
-    scales: list[float] = []
-    means: list[float] = []
-
     if src.ndim == 2:
         h, w = shape
+        if h % tile_size == 0 and w % tile_size == 0:
+            nh, nw = h // tile_size, w // tile_size
+            tiles = (
+                src.reshape(nh, tile_size, nw, tile_size)
+                .transpose(0, 2, 1, 3)
+                .reshape(nh * nw, tile_size * tile_size)
+            )
+            q_all, scales_arr, means_arr = _quantize_tiles_batch(tiles)
+            packed = pack_trits_5_per_byte(q_all.reshape(-1))
+            return TernaryPacket(
+                packed_bytes=packed,
+                shape=shape,
+                tile_size=tile_size,
+                scales=scales_arr.astype(np.float32),
+                means=means_arr.astype(np.float32),
+            )
+        trit_chunks: list[np.ndarray] = []
+        scales: list[float] = []
+        means: list[float] = []
         for y in range(0, h, tile_size):
             for x in range(0, w, tile_size):
                 tile = src[y : y + tile_size, x : x + tile_size]
@@ -153,6 +206,9 @@ def quantize_ternary(arr: np.ndarray, tile_size: int = 32) -> TernaryPacket:
     else:
         flat = src.reshape(-1)
         chunk_len = tile_size * tile_size
+        trit_chunks = []
+        scales = []
+        means = []
         for start in range(0, flat.size, chunk_len):
             tile = flat[start : start + chunk_len]
             q, scale, mean = _quantize_tile(tile)
@@ -187,10 +243,20 @@ def dequantize_ternary(packet: TernaryPacket) -> np.ndarray:
 
     if len(packet.shape) == 2:
         h, w = packet.shape
+        ts = packet.tile_size
+        if h % ts == 0 and w % ts == 0:
+            nh, nw = h // ts, w // ts
+            q_tiles = trits.reshape(nh * nw, ts * ts).astype(np.float32)
+            rec = means[:, None] + scales[:, None] * q_tiles
+            return (
+                rec.reshape(nh, nw, ts, ts)
+                .transpose(0, 2, 1, 3)
+                .reshape(h, w)
+                .astype(np.float32)
+            )
         out = np.empty((h, w), dtype=np.float32)
         offset = 0
         tile_idx = 0
-        ts = packet.tile_size
         for y in range(0, h, ts):
             th = min(ts, h - y)
             for x in range(0, w, ts):
@@ -217,35 +283,26 @@ def dequantize_ternary(packet: TernaryPacket) -> np.ndarray:
 
 def _ecc_protect_trits(trits: np.ndarray) -> bytes:
     """Protect a flat trit stream in 27-trit blocks with 7-trit SECDED parity, then pack 5/byte."""
-    flat = trits.reshape(-1)
-    n_blocks = (flat.size + DATA_TRITS - 1) // DATA_TRITS
-    ecc_trits = np.empty(n_blocks * CODEWORD_TRITS, dtype=np.int8)
-    for b in range(n_blocks):
-        start = b * DATA_TRITS
-        chunk = flat[start : start + DATA_TRITS]
-        if chunk.size < DATA_TRITS:
-            padded = np.zeros(DATA_TRITS, dtype=np.int8)
-            padded[: chunk.size] = chunk
-            chunk = padded
-        cw = encode_secded(chunk.tolist())
-        ecc_trits[b * CODEWORD_TRITS : (b + 1) * CODEWORD_TRITS] = cw
+    flat = np.asarray(trits, dtype=np.int8).reshape(-1)
+    if flat.size == 0:
+        return b""
+    rem = flat.size % DATA_TRITS
+    if rem:
+        flat = np.concatenate([flat, np.zeros(DATA_TRITS - rem, dtype=np.int8)])
+    blocks = flat.reshape(-1, DATA_TRITS)
+    ecc_trits = encode_secded_batch(blocks).reshape(-1)
     return pack_trits_5_per_byte(ecc_trits)
 
 
 def _ecc_recover_trits(packed_ecc: bytes, orig_trit_count: int) -> tuple[np.ndarray, int]:
     """Unpack and SECDED-decode an ECC-protected trit stream, returning `(trits, corrected_count)`."""
+    if orig_trit_count == 0:
+        return np.empty(0, dtype=np.int8), 0
     n_blocks = (orig_trit_count + DATA_TRITS - 1) // DATA_TRITS
     total_ecc_trits = n_blocks * CODEWORD_TRITS
-    ecc_trits = unpack_trits_5_per_byte(packed_ecc, total_ecc_trits)
-    recovered = np.empty(n_blocks * DATA_TRITS, dtype=np.int8)
-    corrected = 0
-    for b in range(n_blocks):
-        cw = ecc_trits[b * CODEWORD_TRITS : (b + 1) * CODEWORD_TRITS].tolist()
-        res = decode_secded(cw, raise_on_double=True)
-        if res.status == "corrected":
-            corrected += 1
-        recovered[b * DATA_TRITS : (b + 1) * DATA_TRITS] = res.word.trits
-    return recovered[:orig_trit_count].copy(), corrected
+    ecc_trits = unpack_trits_5_per_byte(packed_ecc, total_ecc_trits).reshape(n_blocks, CODEWORD_TRITS)
+    data_blocks, corrected = decode_secded_batch(ecc_trits, raise_on_double=True)
+    return data_blocks.reshape(-1)[:orig_trit_count].copy(), corrected
 
 
 def _compute_psnr_db(reference: np.ndarray, reconstructed: np.ndarray) -> float:
@@ -324,3 +381,103 @@ def decode_depth_ternary(encoded: dict[str, Any]) -> np.ndarray:
         ecc_enabled=ecc_enabled,
     )
     return dequantize_ternary(packet)
+
+
+def encode_ternary_mask(
+    mask: np.ndarray,
+    *,
+    use_ecc: bool = False,
+) -> dict[str, Any]:
+    """Losslessly pack a discrete `{-1, 0, +1}` Ternary Topology Mask at 5 trits/byte (+ optional ECC)."""
+    m = np.asarray(mask, dtype=np.int8)
+    if np.any((m < -1) | (m > 1)):
+        raise ValueError("Ternary mask values must be strictly in {-1, 0, +1}")
+    flat = m.reshape(-1)
+    if use_ecc:
+        payload = _ecc_protect_trits(flat)
+    else:
+        payload = pack_trits_5_per_byte(flat)
+    orig_bytes = int(m.nbytes)
+    packed_bytes = len(payload)
+    return {
+        "payload_b64": base64.b64encode(payload).decode("ascii"),
+        "shape": [int(d) for d in m.shape],
+        "orig_bytes": orig_bytes,
+        "packed_bytes": packed_bytes,
+        "compression_ratio": round(orig_bytes / max(packed_bytes, 1), 4),
+        "psnr_db": 99.99,
+        "ecc_enabled": bool(use_ecc),
+    }
+
+
+def decode_ternary_mask(encoded: dict[str, Any]) -> np.ndarray:
+    """Losslessly decode a packed `{-1, 0, +1}` Ternary Topology Mask."""
+    payload = base64.b64decode(encoded["payload_b64"])
+    shape = tuple(int(d) for d in encoded["shape"])
+    count = int(math.prod(shape))
+    if bool(encoded.get("ecc_enabled", False)):
+        trits, _ = _ecc_recover_trits(payload, count)
+    else:
+        trits = unpack_trits_5_per_byte(payload, count)
+    return trits.reshape(shape).astype(np.int8)
+
+
+def encode_depth_hybrid_stream(
+    depth: np.ndarray,
+    *,
+    use_ecc: bool = False,
+    tile_size: int = 32,
+) -> dict[str, Any]:
+    """Post-mesh hybrid streaming codec: delta-zlib float16 base + 5-trit/byte ternary residual.
+
+    Preserves >65 dB depth fidelity for Quest 3 / remote RPC streaming without ever
+    degrading or mutating the master float32 geometry pipeline.
+    """
+    depth_f32 = np.asarray(depth, dtype=np.float32)
+    base_f16 = np.clip(depth_f32, -65504.0, 65504.0).astype(np.float16)
+    flat_u16 = base_f16.view(np.uint16).reshape(-1)
+    delta_u16 = np.empty_like(flat_u16)
+    if flat_u16.size > 0:
+        delta_u16[0] = flat_u16[0]
+        if flat_u16.size > 1:
+            delta_u16[1:] = flat_u16[1:] - flat_u16[:-1]
+    base_bytes = zlib.compress(delta_u16.tobytes(), level=6)
+
+    residual = (depth_f32 - base_f16.astype(np.float32)).astype(np.float32)
+    res_pkt = quantize_ternary(residual, tile_size=tile_size)
+    res_rec = dequantize_ternary(res_pkt)
+
+    if use_ecc:
+        raw_trits = unpack_trits_5_per_byte(res_pkt.packed_bytes, res_pkt.trit_count)
+        res_payload = _ecc_protect_trits(raw_trits)
+    else:
+        res_payload = res_pkt.packed_bytes
+
+    reconstructed = base_f16.astype(np.float32) + res_rec
+    orig_bytes = int(depth_f32.nbytes)
+    packed_bytes = len(base_bytes) + len(res_payload)
+    return {
+        "base_b64": base64.b64encode(base_bytes).decode("ascii"),
+        "payload_b64": base64.b64encode(res_payload).decode("ascii"),
+        "shape": list(res_pkt.shape),
+        "tile_size": int(res_pkt.tile_size),
+        "scales": [round(float(s), 7) for s in res_pkt.scales.tolist()],
+        "means": [round(float(m), 7) for m in res_pkt.means.tolist()],
+        "orig_bytes": orig_bytes,
+        "packed_bytes": packed_bytes,
+        "compression_ratio": round(orig_bytes / max(packed_bytes, 1), 4),
+        "psnr_db": _compute_psnr_db(depth_f32, reconstructed),
+        "ecc_enabled": bool(use_ecc),
+    }
+
+
+def decode_depth_hybrid_stream(encoded: dict[str, Any]) -> np.ndarray:
+    """Decode a hybrid float16-base + 5-trit/byte ternary residual stream back into float32."""
+    shape = tuple(int(d) for d in encoded["shape"])
+    base_raw = zlib.decompress(base64.b64decode(encoded["base_b64"]))
+    delta_u16 = np.frombuffer(base_raw, dtype=np.uint16)
+    flat_u16 = np.cumsum(delta_u16, dtype=np.uint16)
+    base_f32 = flat_u16.view(np.float16).reshape(shape).astype(np.float32)
+
+    res_pkt = decode_depth_ternary(encoded)
+    return (base_f32 + res_pkt).astype(np.float32)

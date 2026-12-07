@@ -91,6 +91,8 @@ class ReconstructRequest(BaseModel):
     fast_portrait: bool = False
     oblique_synthesis: bool = True
     full_360: bool = False
+    auto_repair: bool = True
+    preset_id: str | None = None
     snip_regions: list[SnipRegion] = Field(default_factory=list)
     snip_smart_snap: bool = True
     ternary_compress: bool = True
@@ -108,6 +110,9 @@ class StageExecution(BaseModel):
     node_id: str
     backend: str
     duration_ms: float
+    network_rtt_ms: float | None = None
+    inference_ms: float | None = None
+    overhead_ms: float | None = None
     detail: str | None = None
 
 
@@ -157,6 +162,10 @@ class ReconstructResponse(BaseModel):
     oblique_synthesis: bool = False
     head_yaw_deg: float | None = None
     snip_region_count: int = 0
+    preset_id: str | None = None
+    mesh_health: dict[str, Any] | None = None
+    warnings: list[str] = Field(default_factory=list)
+    timing_breakdown: dict[str, float] = Field(default_factory=dict)
     depth_backend: str = ""
     depth_model: str = ""
     segmentation_backend: str | None = None
@@ -222,6 +231,12 @@ class EdgeInferenceResponse(BaseModel):
     inference_ms: float
     width: int
     height: int
-    encoding: Literal["float16_b64", "uint8_b64", "ternary_5trit"] = "float16_b64"
+    encoding: Literal[
+        "float16_b64",
+        "float32_b64",
+        "uint8_b64",
+        "ternary_5trit",
+        "hybrid_f16_ternary",
+    ] = "float16_b64"
     payload_b64: str
     ternary_meta: dict[str, Any] | None = None

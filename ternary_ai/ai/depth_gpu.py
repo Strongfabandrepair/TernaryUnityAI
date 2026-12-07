@@ -429,10 +429,18 @@ class GPUDepthEstimator:
         fov_deg: float | None = None
 
         try:
+            free_vram_gb = 0.0
+            try:
+                free_b, _ = torch.cuda.mem_get_info()
+                free_vram_gb = free_b / (1024.0**3)
+            except Exception:
+                pass
+            eff_chunk = max(int(chunk_size), 8 if free_vram_gb >= 4.5 else 5)
+
             with torch.inference_mode(), torch.amp.autocast("cuda", dtype=dtype):
                 pv = pixel_values_cpu.to(device=dev, dtype=dtype, non_blocking=True)
 
-                # Stage 1: Patch encoder (35 patches processed in micro-batches of `chunk_size`)
+                # Stage 1: Patch encoder (35 patches processed in micro-batches of `eff_chunk`)
                 pe.to(device=dev, dtype=dtype)
                 bs, _nc, h, w = pv.shape
                 if min(pe.scaled_images_ratios) * min(h, w) < pe.config.patch_size:
@@ -456,8 +464,8 @@ class GPUDepthEstimator:
                 hook_indices = [hid + 1 for hid in pe.intermediate_hook_ids] if pe.n_intermediate_hooks > 0 else []
                 last_chunks: list[Any] = []
                 hook_chunks: list[list[Any]] = [[] for _ in hook_indices]
-                for start in range(0, patches.shape[0], max(1, int(chunk_size))):
-                    end = min(start + max(1, int(chunk_size)), patches.shape[0])
+                for start in range(0, patches.shape[0], max(1, eff_chunk)):
+                    end = min(start + max(1, eff_chunk), patches.shape[0])
                     enc = pe.model(patches[start:end], output_hidden_states=len(hook_indices) > 0)
                     last_chunks.append(enc[0])
                     if hook_indices:
@@ -510,16 +518,15 @@ class GPUDepthEstimator:
                 features = [img_feat, *patch_feats]
                 del patch_feats
 
-                # Stage 3: Neck -> streaming fusion_stage -> head
+                # Stage 3: Neck & fusion in `dtype` -> float32 head (eliminates BF16 contour terracing without fusion VRAM spike)
                 neck.to(device=dev, dtype=dtype)
-                neck_feats = list(neck(features))
+                neck_feats = neck(features)
                 neck.to("cpu")
                 del features
                 if use_fov:
-                    features_for_fov = neck_feats[0].detach().to("cpu")
+                    features_for_fov = neck_feats[0].detach().to(device="cpu", dtype=dtype)
                 else:
                     pv = None
-                torch.cuda.empty_cache()
 
                 fusion.to(device=dev, dtype=dtype)
                 fused = None
@@ -534,14 +541,15 @@ class GPUDepthEstimator:
                 del hs_last, neck_feats
                 fusion.to("cpu")
 
-                head.to(device=dev, dtype=dtype)
-                pred_depth = head(fused)
+            with torch.inference_mode(), torch.amp.autocast("cuda", enabled=False):
+                head.to(device=dev, dtype=torch.float32)
+                pred_depth = head(fused.float())
                 del fused
                 pred_depth_cpu = pred_depth.detach().float().cpu()
                 del pred_depth
                 head.to("cpu")
-                torch.cuda.empty_cache()
 
+            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=dtype):
                 # Stage 4: Optional FOV prediction head
                 if use_fov and fov_m is not None and pv is not None and features_for_fov is not None:
                     fov_m.to(device=dev, dtype=dtype)

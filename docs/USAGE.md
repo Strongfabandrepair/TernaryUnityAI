@@ -24,7 +24,7 @@ Then open **`http://localhost:8080`** (or `http://cyberpowerpc:8080` from any ma
   * Drag-and-drop any local `PNG`, `JPG`, or `WebP` image—or click one of the three bundled 1024×768 showcase scenes (`studio_sculpture`, `cyber_archway`, `mountain_vista`) to reconstruct immediately with zero prep.
 * **Plain-English UX, Quick Presets & Settings Guide**:
   * **Quick Use-Case Presets**: One-click cards automatically configure Quality, Depth Relief, Edge Separation, and Foreground Cutout for your photo type:
-    * **Natural Portrait**: `high` (512-grid), `depth_scale=1.0`, `discontinuity_threshold=0.08`, full seamless 2-layer scene.
+    * **Natural Portrait**: `high` (512-grid), `depth_scale=1.0`, `discontinuity_threshold=0.08`, full seamless 2-layer scene using pure `float32` Depth Pro head + guided BiRefNet fusion + semantic `Ternary Mask == 0` face continuity protection (zero interior tears).
     * **Room / Landscape**: `balanced` (384-grid), `depth_scale=1.25`, `discontinuity_threshold=0.14`, smooth walls and deep perspective.
     * **Isolated 3D Prop**: `balanced` (384-grid), `depth_scale=1.05`, `discontinuity_threshold=0.06`, `isolate_foreground=true` for standalone VR/Unity cutouts.
     * **Quick Draft**: `fast` (256-grid), `depth_scale=1.0`, `discontinuity_threshold=0.10` for rapid framing previews.
@@ -158,6 +158,12 @@ Evaluate mesh continuity (`largest_component_ratio`, `edge_stretch_ratio`, `dept
 
 # Compare score deltas between iterations
 .\.venv\Scripts\python.exe scripts/mesh_metrics.py --baseline reports/iter_002.json --candidate reports/iter_003.json
+
+# Run headless portrait mesh quality diagnostics & CUDA 4-view renders
+.\.venv\Scripts\python.exe tools/diagnose_portrait_mesh.py --out-json artifacts/final_diagnostics.json --render-dir artifacts/final_renders --modes portrait_high,portrait_isolated,natural_portrait_preset,sample_sculpture
+
+# Run automated Phase 3 portrait continuity & hybrid codec gates
+.\.venv\Scripts\python.exe -m pytest tests/test_portrait_mesh_quality.py -v -s
 ```
 
 ---
@@ -214,3 +220,4 @@ SceneRoot
 | `onnxruntime` missing `DmlExecutionProvider` on `microdesktop` | Standard `onnxruntime` overwrote `onnxruntime-directml` | Recreate `.venv-edge` and install only `requirements-edge.txt` (`onnxruntime-directml`), never `onnxruntime` alongside it. |
 | Mesh has stretched triangles between foreground and background | `discontinuity_threshold` is too high for the scene | Lower `discontinuity_threshold` (e.g., `0.04`–`0.06`) and enable **Foreground Isolation** to tighten cliff culling. |
 | Unity Quest 3 cannot reach `http://cyberpowerpc:8080` | Quest is on a different subnet or Android blocks cleartext HTTP | Connect Quest 3 to the same LAN/Tailscale network, open TCP `8080` on `cyberpowerpc` Windows Firewall (Private profile), and allow cleartext HTTP in Unity Player Settings (or use HTTPS). |
+| First `High` portrait job takes ~15–38 s | One-time `DepthPro-hf` disk weight load + CUDA kernel JIT | Keep `ternary-ai serve` running as a warm daemon; subsequent warm `High` portrait jobs run in ~6.5–11.5 s (~4.1–6.6 s isolated). |

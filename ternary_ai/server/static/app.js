@@ -52,6 +52,7 @@ async function initThreeViewport() {
     renderer.toneMappingExposure = 1.08;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
+    window.ternaryInspector?.setThree(THREE);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -208,6 +209,7 @@ async function loadGLBIntoViewport(glbUrl, fallbackImgUrl, cameraMeta = null) {
     }
 
     modelGroup.add(root);
+    window.ternaryInspector?.buildOverlayFromRoot(root);
     controls.target.set(0, 0, 0);
     controls.update();
   } catch (err) {
@@ -318,9 +320,13 @@ function renderClusterSnapshot(cluster) {
     const vramTotal = m.gpu_vram_total_mb || 0;
     const vramFree = Math.max(0, vramTotal - vramUsed);
     const vramPct = vramTotal > 0 ? Math.min(100, (vramUsed / vramTotal) * 100) : 0;
-    $("primary-vram-val").textContent = vramTotal > 0
-      ? `${(vramUsed / 1024).toFixed(1)} / ${(vramTotal / 1024).toFixed(1)} GB · ${(vramFree / 1024).toFixed(1)} GB free`
+    const vramFull = vramTotal > 0
+      ? `${(vramUsed / 1024).toFixed(1)} / ${(vramTotal / 1024).toFixed(1)} GB (${(vramFree / 1024).toFixed(1)} GB free)`
       : "No CUDA GPU";
+    $("primary-vram-val").textContent = vramTotal > 0
+      ? `${(vramUsed / 1024).toFixed(1)}/${(vramTotal / 1024).toFixed(0)}G · ${(vramFree / 1024).toFixed(1)}G free`
+      : "No CUDA GPU";
+    $("primary-vram-val").title = vramFull;
     const vramBar = $("primary-vram-bar");
     vramBar.style.width = `${vramPct.toFixed(0)}%`;
     vramBar.classList.remove("fill-emerald", "fill-violet", "fill-amber", "fill-rose");
@@ -394,10 +400,11 @@ function renderClusterSnapshot(cluster) {
     const eRamU = m.ram_used_gb || 0;
     const eRamT = m.ram_total_gb || 0;
     const eRamPct = eRamT > 0 ? Math.min(100, (eRamU / eRamT) * 100) : 0;
-    $("edge-ram-val").textContent =
-      edge.status === "online" && eRamT > 0
-        ? `${eRamU.toFixed(1)} / ${eRamT.toFixed(0)} GB`
-        : "—";
+    const eRamText = edge.status === "online" && eRamT > 0
+      ? `${eRamU.toFixed(1)} / ${eRamT.toFixed(0)} GB`
+      : "—";
+    $("edge-ram-val").textContent = eRamText;
+    $("edge-ram-val").title = eRamText;
     $("edge-ram-bar").style.width = edge.status === "online" ? `${eRamPct.toFixed(0)}%` : "0%";
   }
 }
@@ -479,16 +486,26 @@ async function refreshJobsList() {
     state.jobs.slice(0, 12).forEach((job) => {
       const div = document.createElement("div");
       div.className = `job-item${state.currentJob && state.currentJob.job_id === job.job_id ? " active" : ""}`;
+      const cmpActive = window.ternaryInspector?.isJobCompared?.(job.job_id);
       div.innerHTML = `
         <div>
           <div class="job-item-title">${job.source_name}</div>
           <div class="job-item-meta">${job.quality} &bull; ${job.execution_mode} &bull; ${(job.nodes_used || []).join(" + ")}</div>
         </div>
-        <div class="job-item-ms">${Math.round(job.total_ms || 0)} ms</div>
+        <div class="job-item-actions">
+          <button type="button" class="job-cmp-btn${cmpActive ? " active" : ""}" data-cmp-id="${job.job_id}" title="Compare 2 jobs side by side">Diff</button>
+          <div class="job-item-ms">${Math.round(job.total_ms || 0)} ms</div>
+        </div>
       `;
+      div.querySelector(".job-cmp-btn").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        window.ternaryInspector?.toggleCompareJob(job.job_id, state.jobs);
+        refreshJobsList();
+      });
       div.addEventListener("click", () => displayJobResult(job));
       list.appendChild(div);
     });
+    window.ternaryInspector?.renderJobsDiffPanel(state.jobs);
   } catch {
     // ignore transient errors
   }
@@ -507,6 +524,7 @@ function gatherParams() {
     fast_portrait: $("toggle-fast-portrait") ? $("toggle-fast-portrait").checked : false,
     oblique_synthesis: $("toggle-oblique") ? $("toggle-oblique").checked : true,
     full_360: $("toggle-full360") ? $("toggle-full360").checked : false,
+    auto_repair: $("toggle-auto-repair") ? $("toggle-auto-repair").checked : true,
     snip_regions: state.snipRegions || [],
     snip_smart_snap: state.snipSmartSnap !== false,
     ternary_compress: $("toggle-ternary").checked,
@@ -654,6 +672,8 @@ function displayJobResult(job) {
   setInspectImage("img-depth", "ph-depth", urls.depth_colormap);
   setInspectImage("img-normal", "ph-normal", urls.normal_map);
   setInspectImage("img-ternary", "ph-ternary", urls.ternary_mask);
+  window.ternaryInspector?.loadNormalMapUrl(urls.normal_map);
+  window.ternaryInspector?.renderHealthBadge(job);
 
   if (urls.glb) {
     loadGLBIntoViewport(urls.glb, urls.albedo || urls.depth_colormap, {
@@ -695,6 +715,7 @@ function displayJobResult(job) {
     `;
     stagesEl.appendChild(row);
   });
+  window.ternaryInspector?.renderExtendedTelemetry(job);
 
   // Render Ternary Codec Stats
   const codecEl = $("codec-stats");
@@ -858,6 +879,8 @@ function wireUI() {
 // ── Snipping Tool Bridge ────────────────────────────────────────────────────
 
 window.ternaryStudio = {
+  gatherParams,
+  refreshJobs: refreshJobsList,
   getSource() {
     const preview = $("input-preview");
     return {

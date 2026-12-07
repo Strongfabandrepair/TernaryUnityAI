@@ -1,0 +1,95 @@
+# TernaryUnityAI v2.3 Studio — Built-in Reconstruction Presets & Profiles
+# Custom user profiles are stored separately in config/custom_presets.json.
+
+presets:
+  - id: portrait
+    name: "Natural Portrait"
+    badge: "Portrait"
+    builtin: true
+    short_summary: "Best for faces, headshots, and people — true-to-life 3D volume with seamless zero-hole geometry."
+    status_hint: "Portrait mode: Apple Depth Pro + Beelink BiRefNet hair matting, calibrated 1.0x relief."
+    params:
+      scene_preset: "portrait"
+      quality: "high"
+      routing_policy: "auto"
+      depth_scale: 1.0
+      fov_deg: 55.0
+      max_grid: 384
+      discontinuity_threshold: 0.08
+      smooth_iters: 2
+      isolate_foreground: false
+      fast_portrait: false
+      oblique_synthesis: true
+      full_360: false
+      auto_repair: true
+      ternary_compress: true
+      ternary_ecc: false
+
+  - id: scene
+    name: "Room / Landscape"
+    badge: "Landscape"
+    builtin: true
+    short_summary: "Best for full rooms, architecture, and outdoor views — uses Microsoft MoGe-2 metric 3D + surface normals."
+    status_hint: "Room / Landscape mode: Microsoft MoGe-2 metric 3D + calibrated normals + exact camera FOV."
+    params:
+      scene_preset: "landscape"
+      quality: "high"
+      routing_policy: "auto"
+      depth_scale: 1.25
+      fov_deg: 55.0
+      max_grid: 384
+      discontinuity_threshold: 0.14
+      smooth_iters: 2
+      isolate_foreground: false
+      fast_portrait: false
+      oblique_synthesis: true
+      full_360: false
+      auto_repair: true
+      ternary_compress: true
+      ternary_ecc: false
+
+  - id: prop
+    name: "Isolated 3D Prop"
+    badge: "360° Prop"
+    builtin: true
+    short_summary: "Best for products, sculptures, or snipped items — watertight 360° cutout with background removal."
+    status_hint: "Isolated 360° Prop mode: BiRefNet cutout on microdesktop + watertight 360° synthesis on RTX 5070."
+    params:
+      scene_preset: "object_360"
+      quality: "high"
+      routing_policy: "auto"
+      depth_scale: 1.05
+      fov_deg: 55.0
+      max_grid: 384
+      discontinuity_threshold: 0.06
+      smooth_iters: 2
+      isolate_foreground: true
+      fast_portrait: false
+      oblique_synthesis: true
+      full_360: true
+      auto_repair: true
+      ternary_compress: true
+      ternary_ecc: false
+
+  - id: draft
+    name: "Quick Draft"
+    badge: "Fast Draft"
+    builtin: true
+    short_summary: "Best for rapid testing, camera framing, and instant previews offloaded to Beelink SER9."
+    status_hint: "Quick Draft mode: offloaded to microdesktop DirectML so cyberpowerpc stays free."
+    params:
+      scene_preset: "auto"
+      quality: "fast"
+      routing_policy: "auto"
+      depth_scale: 1.0
+      fov_deg: 55.0
+      max_grid: 256
+      discontinuity_threshold: 0.10
+      smooth_iters: 2
+      isolate_foreground: false
+      fast_portrait: false
+      oblique_synthesis: true
+      full_360: false
+      auto_repair: true
+      ternary_compress: true
+      ternary_ecc: false

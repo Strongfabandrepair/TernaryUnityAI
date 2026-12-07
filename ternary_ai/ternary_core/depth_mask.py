@@ -56,6 +56,98 @@ def compute_ternary_discontinuity_mask(
     return mask
 
 
+def compute_semantic_ternary_topology_mask(
+    depth: np.ndarray,
+    *,
+    fg_mask: np.ndarray | None = None,
+    face_weight: np.ndarray | None = None,
+    threshold: float = 0.08,
+    depth_scale: float = 1.0,
+) -> np.ndarray:
+    """Compute a semantic 3-state Ternary Topology Mask (`{-1, 0, +1}`) using relative disparity ``|grad(1/Z)|``.
+
+    States:
+    - `` 0``: Protected continuous foreground/face surface (culling disabled or raised 8x)
+    - ``+1``: Confirmed occlusion boundary / silhouette seam
+    - ``-1``: Background / discard / occluded drop side
+    """
+    d = np.asarray(depth, dtype=np.float32)
+    if d.ndim != 2:
+        raise ValueError(f"Expected 2D depth array (H, W), got shape {d.shape}")
+    h, w = d.shape
+    if h == 0 or w == 0:
+        return np.empty((h, w), dtype=np.int8)
+    if h < 2 and w < 2:
+        return np.zeros((h, w), dtype=np.int8)
+
+    d_clip = np.clip(d, 0.0, 1.0)
+    z_near = 1.0
+    z_far = z_near + max(0.25, 1.55 * float(depth_scale))
+    inv_near = 1.0 / z_near
+    inv_far = 1.0 / z_far
+    # disp = 1 / Z (normalized inverse depth)
+    disp = inv_far + d_clip * (inv_near - inv_far)
+
+    pad = np.pad(disp, pad_width=1, mode="edge")
+    up = pad[:-2, 1:-1]
+    down = pad[2:, 1:-1]
+    left = pad[1:-1, :-2]
+    right = pad[1:-1, 2:]
+
+    # Scale-invariant relative disparity gradient |grad(1/Z)| / (1/Z)
+    rel_grad = np.maximum(
+        np.maximum(
+            np.abs(disp - up) / np.maximum(0.5 * (disp + up), 1e-4),
+            np.abs(disp - down) / np.maximum(0.5 * (disp + down), 1e-4),
+        ),
+        np.maximum(
+            np.abs(disp - left) / np.maximum(0.5 * (disp + left), 1e-4),
+            np.abs(disp - right) / np.maximum(0.5 * (disp + right), 1e-4),
+        ),
+    )
+    rel_thresh = max(0.004, float(threshold) * 0.90)
+
+    face_prot = np.zeros((h, w), dtype=bool)
+    if face_weight is not None:
+        fw = np.asarray(face_weight, dtype=np.float32)
+        if fw.shape == (h, w):
+            face_prot = fw >= 0.10
+
+    if fg_mask is not None:
+        fg_b = np.asarray(fg_mask, dtype=bool)
+        # 2px inward erosion marks protected continuous foreground interior
+        pad_m = np.pad(fg_b, 1, mode="edge")
+        fg_interior = (
+            fg_b
+            & pad_m[:-2, 1:-1]
+            & pad_m[2:, 1:-1]
+            & pad_m[1:-1, :-2]
+            & pad_m[1:-1, 2:]
+        )
+        protected = fg_interior | face_prot
+
+        mask = np.full((h, w), -1, dtype=np.int8)
+        # Protected foreground/face interior stays strictly continuous (0)
+        mask[protected] = 0
+        # Silhouette seam pixels on outer fg boundary become +1 (true occlusion boundary)
+        fg_rim = fg_b & (~protected)
+        mask[fg_rim] = 1
+        # Any non-face foreground interior with extreme >=8x disparity cliff is marked +1 (seam)
+        extreme_seam = fg_interior & (~face_prot) & (rel_grad >= rel_thresh * 8.0)
+        mask[extreme_seam] = 1
+        return mask
+
+    # Unsegmented scene: use relative disparity gradient with 8x protection on face_prot
+    nbr_mean = 0.25 * (up + down + left + right)
+    signed_diff = disp - nbr_mean
+    eff_thresh = np.where(face_prot, rel_thresh * 10.0, rel_thresh)
+    edge = rel_grad >= eff_thresh
+    mask = np.zeros((h, w), dtype=np.int8)
+    mask[edge & (signed_diff >= 0.0)] = 1
+    mask[edge & (signed_diff < 0.0)] = -1
+    return mask
+
+
 def mask_to_rgb(mask: np.ndarray) -> np.ndarray:
     """Render a ternary discontinuity mask `{-1, 0, +1}` as a studio-palette `uint8` RGB image `(H, W, 3)`."""
     m = np.asarray(mask, dtype=np.int8)

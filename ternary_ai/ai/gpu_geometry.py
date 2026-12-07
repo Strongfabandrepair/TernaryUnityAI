@@ -592,7 +592,8 @@ def taubin_smooth_gpu(
         else:
             vw = torch.from_numpy(np.ascontiguousarray(vertex_weight, dtype=np.float32)).to(device).clamp(0.0, 1.0)
         w_active = vw * valid.float()
-        w_xy = (w_active * (lamb * 0.12)).unsqueeze(1)
+        w_xy1 = (w_active * (lamb * 0.12)).unsqueeze(1)
+        w_xy2 = (w_active * (mu * 0.12)).unsqueeze(1)
         w_z1 = w_active * lamb
         w_z2 = w_active * mu
 
@@ -601,13 +602,14 @@ def taubin_smooth_gpu(
             accum.zero_()
             accum.index_add_(0, src, verts[dst])
             delta = accum * inv_c - verts
-            verts[:, 0:2] += delta[:, 0:2] * w_xy
+            verts[:, 0:2] += delta[:, 0:2] * w_xy1
             verts[:, 2] += delta[:, 2] * w_z1
 
             if mu < 0.0:
                 accum.zero_()
                 accum.index_add_(0, src, verts[dst])
                 delta2 = accum * inv_c - verts
+                verts[:, 0:2] += delta2[:, 0:2] * w_xy2
                 verts[:, 2] += delta2[:, 2] * w_z2
 
         return verts.cpu().numpy().astype(np.float32)
@@ -617,7 +619,7 @@ def taubin_smooth_gpu(
 
 
 def compute_vertex_normals_gpu(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray | None:
-    """GPU-accelerated area-weighted unit vertex normal computation."""
+    """GPU-accelerated angle- and area-weighted unit vertex normal computation."""
     if len(faces) == 0 or not is_cuda_geometry_available():
         return None
     try:
@@ -627,16 +629,32 @@ def compute_vertex_normals_gpu(vertices: np.ndarray, faces: np.ndarray) -> np.nd
         v = torch.from_numpy(np.ascontiguousarray(vertices, dtype=np.float32)).to(device)
         f = torch.from_numpy(np.ascontiguousarray(faces, dtype=np.int64)).to(device)
         v0, v1, v2 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
-        fn = torch.cross(v1 - v0, v2 - v0, dim=1)
+        e01 = v1 - v0
+        e02 = v2 - v0
+        e12 = v2 - v1
+        # Magnitude of cross product = 2 * triangle area
+        fn = torch.cross(e01, e02, dim=1)
+
+        u01 = e01 / torch.linalg.norm(e01, dim=1, keepdim=True).clamp(min=1e-8)
+        u02 = e02 / torch.linalg.norm(e02, dim=1, keepdim=True).clamp(min=1e-8)
+        u12 = e12 / torch.linalg.norm(e12, dim=1, keepdim=True).clamp(min=1e-8)
+
+        ang0 = torch.acos(torch.clamp((u01 * u02).sum(dim=1), -1.0, 1.0)).unsqueeze(1)
+        ang1 = torch.acos(torch.clamp(((-u01) * u12).sum(dim=1), -1.0, 1.0)).unsqueeze(1)
+        ang2 = torch.acos(torch.clamp(((-u02) * (-u12)).sum(dim=1), -1.0, 1.0)).unsqueeze(1)
 
         normals = torch.zeros_like(v)
-        normals.index_add_(0, f[:, 0], fn)
-        normals.index_add_(0, f[:, 1], fn)
-        normals.index_add_(0, f[:, 2], fn)
+        normals.index_add_(0, f[:, 0], fn * ang0)
+        normals.index_add_(0, f[:, 1], fn * ang1)
+        normals.index_add_(0, f[:, 2], fn * ang2)
 
         lens = torch.linalg.norm(normals, dim=1, keepdim=True)
-        good = lens[:, 0] > 1e-8
-        normals = torch.where(good.unsqueeze(1), normals / lens.clamp(min=1e-8), torch.tensor([0.0, 0.0, 1.0], device=device))
+        good = (lens[:, 0] > 1e-8) & torch.isfinite(lens[:, 0])
+        normals = torch.where(
+            good.unsqueeze(1),
+            normals / lens.clamp(min=1e-8),
+            torch.tensor([0.0, 0.0, 1.0], device=device),
+        )
         return normals.cpu().numpy().astype(np.float32)
     except Exception as exc:  # noqa: BLE001
         logger.debug("GPU vertex normals fallback (%s)", exc)

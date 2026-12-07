@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ternary_ai.ternary_core.alu import ALUFlags, ALUResult, TernaryALU
 from ternary_ai.ternary_core.depth_mask import (
+    compute_semantic_ternary_topology_mask,
     compute_ternary_discontinuity_mask,
     mask_to_rgb,
 )
@@ -16,13 +17,19 @@ from ternary_ai.ternary_core.ecc import (
     TernaryECCMemory,
     compute_syndrome,
     decode_secded,
+    decode_secded_batch,
     encode_secded,
+    encode_secded_batch,
 )
 from ternary_ai.ternary_core.quantizer import (
     TernaryPacket,
+    decode_depth_hybrid_stream,
     decode_depth_ternary,
+    decode_ternary_mask,
     dequantize_ternary,
+    encode_depth_hybrid_stream,
     encode_depth_ternary,
+    encode_ternary_mask,
     pack_trits_5_per_byte,
     quantize_ternary,
     unpack_trits_5_per_byte,
@@ -92,6 +99,8 @@ __all__ = [
     "TernaryECCMemory",
     "encode_secded",
     "decode_secded",
+    "encode_secded_batch",
+    "decode_secded_batch",
     "compute_syndrome",
     # VM
     "NUM_OPCODES",
@@ -109,7 +118,12 @@ __all__ = [
     "dequantize_ternary",
     "encode_depth_ternary",
     "decode_depth_ternary",
+    "encode_ternary_mask",
+    "decode_ternary_mask",
+    "encode_depth_hybrid_stream",
+    "decode_depth_hybrid_stream",
     # Depth Discontinuity Mask
     "compute_ternary_discontinuity_mask",
+    "compute_semantic_ternary_topology_mask",
     "mask_to_rgb",
 ]
